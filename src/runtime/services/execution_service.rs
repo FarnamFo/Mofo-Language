@@ -265,6 +265,7 @@ impl ExecutionService {
                 .ok_or_else(|| RuntimeError::UndefinedVariable(name.clone())),
             EvalExpr::StringLiteral(value) => Ok(Value::Str(value.clone())),
             EvalExpr::IntLiteral(value) => Ok(Value::Int(*value)),
+            EvalExpr::FloatLiteral(value) => Ok(Value::Float(*value)),
             EvalExpr::BoolLiteral(value) => Ok(Value::Bool(*value)),
             EvalExpr::Unary {
                 op: RuntimeUnaryOp::Not,
@@ -342,39 +343,56 @@ impl ExecutionService {
             RuntimeBuiltin::Intf => match args.first() {
                 None => Ok(Value::Int(0)),
                 Some(Value::Int(n)) => Ok(Value::Int(*n)),
+                Some(Value::Float(f)) => float_to_int(*f).map(Value::Int),
                 Some(Value::Str(s)) => s.trim().parse::<i64>().map(Value::Int).map_err(|_| {
                     RuntimeError::ValueError(format!("invalid literal for intf(): '{}'", s))
                 }),
                 Some(other) => Err(RuntimeError::InvalidArgumentType {
                     func: "intf",
-                    expected: "str or int",
+                    expected: "str, int, or float",
+                    actual: other.data_type(),
+                }),
+            },
+            RuntimeBuiltin::Floatf => match args.first() {
+                None => Ok(Value::Float(0.0)),
+                Some(Value::Float(f)) => Ok(Value::Float(*f)),
+                Some(Value::Int(n)) => Ok(Value::Float(*n as f64)),
+                Some(Value::Str(s)) => s.trim().parse::<f64>().map(Value::Float).map_err(|_| {
+                    RuntimeError::ValueError(format!("could not convert string to float: '{}'", s))
+                }),
+                Some(other) => Err(RuntimeError::InvalidArgumentType {
+                    func: "floatf",
+                    expected: "str, int, or float",
                     actual: other.data_type(),
                 }),
             },
             RuntimeBuiltin::Strf => Ok(Value::Str(
                 args.first().map(ToString::to_string).unwrap_or_default(),
             )),
-            RuntimeBuiltin::Boolf => Ok(Value::Bool(
-                args.first().is_some_and(Value::is_truthy),
-            )),
-            RuntimeBuiltin::Absf => {
-                let n = expect_int("absf", &args[0])?;
-                n.checked_abs()
-                    .map(Value::Int)
-                    .ok_or_else(|| RuntimeError::ArithmeticOverflow("absf() overflow".to_string()))
-            }
+            RuntimeBuiltin::Boolf => Ok(Value::Bool(args.first().is_some_and(Value::is_truthy))),
+            RuntimeBuiltin::Absf => match &args[0] {
+                Value::Int(n) => n.checked_abs().map(Value::Int).ok_or_else(|| {
+                    RuntimeError::ArithmeticOverflow("absf() overflow".to_string())
+                }),
+                Value::Float(f) => Ok(Value::Float(f.abs())),
+                other => Err(RuntimeError::InvalidArgumentType {
+                    func: "absf",
+                    expected: "int or float",
+                    actual: other.data_type(),
+                }),
+            },
             RuntimeBuiltin::Powf => {
-                let base = expect_int("powf", &args[0])?;
-                let exp = expect_int("powf", &args[1])?;
                 if let Some(mod_val) = args.get(2) {
+                    let base = expect_int("powf", &args[0])?;
+                    let exp = expect_int("powf", &args[1])?;
                     let modulus = expect_int("powf", mod_val)?;
                     mod_pow(base, exp, modulus).map(Value::Int)
                 } else {
-                    int_pow(base, exp).map(Value::Int)
+                    evaluate_binary(RuntimeBinaryOp::Pow, args[0].clone(), args[1].clone())
                 }
             }
-            RuntimeBuiltin::Minf => select_extremum("minf", &args, i64::min),
-            RuntimeBuiltin::Maxf => select_extremum("maxf", &args, i64::max),
+            RuntimeBuiltin::Minf => select_numeric_extremum("minf", &args, true),
+            RuntimeBuiltin::Maxf => select_numeric_extremum("maxf", &args, false),
         }
     }
 }
@@ -386,67 +404,170 @@ fn evaluate_unary(op: RuntimeUnaryOp, value: Value) -> Result<Value, RuntimeErro
         RuntimeUnaryOp::Not => "not",
     };
 
-    let Value::Int(n) = value else {
-        return Err(RuntimeError::InvalidUnaryOperatorType {
+    match (op, value) {
+        (RuntimeUnaryOp::Plus, Value::Int(n)) => Ok(Value::Int(n)),
+        (RuntimeUnaryOp::Plus, Value::Float(f)) => Ok(Value::Float(f)),
+        (RuntimeUnaryOp::Minus, Value::Int(n)) => n.checked_neg().map(Value::Int).ok_or_else(|| {
+            RuntimeError::ArithmeticOverflow("integer negation overflow".to_string())
+        }),
+        (RuntimeUnaryOp::Minus, Value::Float(f)) => Ok(Value::Float(-f)),
+        (RuntimeUnaryOp::Not, _) => unreachable!("handled in evaluate()"),
+        (_, other) => Err(RuntimeError::InvalidUnaryOperatorType {
             op: op_symbol,
-            actual: value.data_type(),
-        });
-    };
-
-    match op {
-        RuntimeUnaryOp::Plus => Ok(Value::Int(n)),
-        RuntimeUnaryOp::Minus => n
-            .checked_neg()
-            .map(Value::Int)
-            .ok_or_else(|| RuntimeError::ArithmeticOverflow("integer negation overflow".to_string())),
-        RuntimeUnaryOp::Not => unreachable!("handled in evaluate()"),
-    }
-}
-
-fn evaluate_binary(op: RuntimeBinaryOp, lhs: Value, rhs: Value) -> Result<Value, RuntimeError> {
-    match (op, lhs, rhs) {
-        (RuntimeBinaryOp::Add, Value::Str(a), Value::Str(b)) => {
-            Ok(Value::Str(format!("{}{}", a, b)))
-        }
-        (op, Value::Int(a), Value::Int(b)) => match op {
-            RuntimeBinaryOp::Add => a
-                .checked_add(b)
-                .map(Value::Int)
-                .ok_or_else(|| RuntimeError::ArithmeticOverflow("integer addition overflow".to_string())),
-            RuntimeBinaryOp::Sub => a
-                .checked_sub(b)
-                .map(Value::Int)
-                .ok_or_else(|| RuntimeError::ArithmeticOverflow("integer subtraction overflow".to_string())),
-            RuntimeBinaryOp::Mul => a
-                .checked_mul(b)
-                .map(Value::Int)
-                .ok_or_else(|| RuntimeError::ArithmeticOverflow("integer multiplication overflow".to_string())),
-            RuntimeBinaryOp::Div | RuntimeBinaryOp::FloorDiv => floor_div(a, b).map(Value::Int),
-            RuntimeBinaryOp::Mod => floor_mod(a, b).map(Value::Int),
-            RuntimeBinaryOp::Pow => int_pow(a, b).map(Value::Int),
-            RuntimeBinaryOp::And | RuntimeBinaryOp::Or => unreachable!("handled in evaluate()"),
-        },
-        (op, l, r) => Err(RuntimeError::InvalidOperatorTypes {
-            op: binary_op_symbol(op),
-            left: l.data_type(),
-            right: r.data_type(),
+            actual: other.data_type(),
         }),
     }
 }
 
-fn compare_values(
-    op: RuntimeCompareOp,
-    lhs: &Value,
-    rhs: &Value,
-) -> Result<bool, RuntimeError> {
+fn evaluate_binary(op: RuntimeBinaryOp, lhs: Value, rhs: Value) -> Result<Value, RuntimeError> {
+    match (op, &lhs, &rhs) {
+        (RuntimeBinaryOp::Add, Value::Str(a), Value::Str(b)) => {
+            Ok(Value::Str(format!("{}{}", a, b)))
+        }
+        (RuntimeBinaryOp::Div, _, _) => {
+            if let (Some(a), Some(b)) = (as_f64(&lhs), as_f64(&rhs)) {
+                if b == 0.0 {
+                    return Err(RuntimeError::DivisionByZero);
+                }
+                return Ok(Value::Float(a / b));
+            }
+            Err(RuntimeError::InvalidOperatorTypes {
+                op: binary_op_symbol(op),
+                left: lhs.data_type(),
+                right: rhs.data_type(),
+            })
+        }
+        (op, Value::Int(a), Value::Int(b)) => match op {
+            RuntimeBinaryOp::Add => a.checked_add(*b).map(Value::Int).ok_or_else(|| {
+                RuntimeError::ArithmeticOverflow("integer addition overflow".to_string())
+            }),
+            RuntimeBinaryOp::Sub => a.checked_sub(*b).map(Value::Int).ok_or_else(|| {
+                RuntimeError::ArithmeticOverflow("integer subtraction overflow".to_string())
+            }),
+            RuntimeBinaryOp::Mul => a.checked_mul(*b).map(Value::Int).ok_or_else(|| {
+                RuntimeError::ArithmeticOverflow("integer multiplication overflow".to_string())
+            }),
+            RuntimeBinaryOp::FloorDiv => floor_div(*a, *b).map(Value::Int),
+            RuntimeBinaryOp::Mod => floor_mod(*a, *b).map(Value::Int),
+            RuntimeBinaryOp::Pow => int_pow(*a, *b),
+            RuntimeBinaryOp::Div | RuntimeBinaryOp::And | RuntimeBinaryOp::Or => {
+                unreachable!("handled earlier")
+            }
+        },
+        (op, _, _) => {
+            if let (Some(a), Some(b)) = (as_f64(&lhs), as_f64(&rhs)) {
+                return match op {
+                    RuntimeBinaryOp::Add => Ok(Value::Float(a + b)),
+                    RuntimeBinaryOp::Sub => Ok(Value::Float(a - b)),
+                    RuntimeBinaryOp::Mul => Ok(Value::Float(a * b)),
+                    RuntimeBinaryOp::FloorDiv => {
+                        if b == 0.0 {
+                            Err(RuntimeError::DivisionByZero)
+                        } else {
+                            Ok(Value::Float((a / b).floor()))
+                        }
+                    }
+                    RuntimeBinaryOp::Mod => {
+                        if b == 0.0 {
+                            Err(RuntimeError::DivisionByZero)
+                        } else {
+                            let mut r = a % b;
+                            if r != 0.0 && ((r < 0.0) != (b < 0.0)) {
+                                r += b;
+                            }
+                            Ok(Value::Float(r))
+                        }
+                    }
+                    RuntimeBinaryOp::Pow => float_pow(a, b).map(Value::Float),
+                    RuntimeBinaryOp::Div | RuntimeBinaryOp::And | RuntimeBinaryOp::Or => {
+                        unreachable!("handled earlier")
+                    }
+                };
+            }
+
+            Err(RuntimeError::InvalidOperatorTypes {
+                op: binary_op_symbol(op),
+                left: lhs.data_type(),
+                right: rhs.data_type(),
+            })
+        }
+    }
+}
+
+fn as_f64(value: &Value) -> Option<f64> {
+    match value {
+        Value::Int(n) => Some(*n as f64),
+        Value::Float(f) => Some(*f),
+        _ => None,
+    }
+}
+
+fn float_to_int(f: f64) -> Result<i64, RuntimeError> {
+    if f.is_nan() {
+        return Err(RuntimeError::ValueError(
+            "cannot convert float NaN to integer".to_string(),
+        ));
+    }
+    if f.is_infinite() {
+        return Err(RuntimeError::ArithmeticOverflow(
+            "cannot convert float infinity to integer".to_string(),
+        ));
+    }
+    let truncated = f.trunc();
+    if truncated < (i64::MIN as f64) || truncated >= 9223372036854775808.0 {
+        return Err(RuntimeError::ArithmeticOverflow(
+            "float too large to convert to int".to_string(),
+        ));
+    }
+    Ok(truncated as i64)
+}
+
+fn numeric_cmp(lhs: &Value, rhs: &Value) -> Option<Ordering> {
+    match (lhs, rhs) {
+        (Value::Int(a), Value::Int(b)) => Some(a.cmp(b)),
+        (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
+        (Value::Int(a), Value::Float(b)) => (*a as f64).partial_cmp(b),
+        (Value::Float(a), Value::Int(b)) => a.partial_cmp(&(*b as f64)),
+        _ => None,
+    }
+}
+
+fn compare_values(op: RuntimeCompareOp, lhs: &Value, rhs: &Value) -> Result<bool, RuntimeError> {
     match op {
-        RuntimeCompareOp::Eq => return Ok(lhs == rhs),
-        RuntimeCompareOp::Ne => return Ok(lhs != rhs),
+        RuntimeCompareOp::Eq => {
+            if let Some(ord) = numeric_cmp(lhs, rhs) {
+                return Ok(ord == Ordering::Equal);
+            }
+            return Ok(lhs == rhs);
+        }
+        RuntimeCompareOp::Ne => {
+            if let Some(ord) = numeric_cmp(lhs, rhs) {
+                return Ok(ord != Ordering::Equal);
+            }
+            if matches!(lhs, Value::Float(_)) || matches!(rhs, Value::Float(_)) {
+                return Ok(true);
+            }
+            return Ok(lhs != rhs);
+        }
         _ => {}
     }
 
+    if let Some(ord) = numeric_cmp(lhs, rhs) {
+        return Ok(match op {
+            RuntimeCompareOp::Lt => ord == Ordering::Less,
+            RuntimeCompareOp::Le => ord != Ordering::Greater,
+            RuntimeCompareOp::Gt => ord == Ordering::Greater,
+            RuntimeCompareOp::Ge => ord != Ordering::Less,
+            RuntimeCompareOp::Eq | RuntimeCompareOp::Ne => unreachable!(),
+        });
+    }
+
+    if matches!(lhs, Value::Float(f) if f.is_nan()) || matches!(rhs, Value::Float(f) if f.is_nan())
+    {
+        return Ok(false);
+    }
+
     let ord = match (lhs, rhs) {
-        (Value::Int(a), Value::Int(b)) => a.cmp(b),
         (Value::Str(a), Value::Str(b)) => a.cmp(b),
         (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
         _ => {
@@ -503,16 +624,39 @@ fn expect_int(func: &'static str, value: &Value) -> Result<i64, RuntimeError> {
     }
 }
 
-fn select_extremum(
+fn select_numeric_extremum(
     func: &'static str,
     args: &[Value],
-    choose: fn(i64, i64) -> i64,
+    pick_min: bool,
 ) -> Result<Value, RuntimeError> {
-    let mut best = expect_int(func, &args[0])?;
-    for arg in &args[1..] {
-        best = choose(best, expect_int(func, arg)?);
+    let mut best = args[0].clone();
+    if as_f64(&best).is_none() {
+        return Err(RuntimeError::InvalidArgumentType {
+            func,
+            expected: "int or float",
+            actual: best.data_type(),
+        });
     }
-    Ok(Value::Int(best))
+
+    for arg in &args[1..] {
+        let Some(ord) = numeric_cmp(arg, &best) else {
+            return Err(RuntimeError::InvalidArgumentType {
+                func,
+                expected: "int or float",
+                actual: arg.data_type(),
+            });
+        };
+        let replace = if pick_min {
+            ord == Ordering::Less
+        } else {
+            ord == Ordering::Greater
+        };
+        if replace {
+            best = arg.clone();
+        }
+    }
+
+    Ok(best)
 }
 
 fn floor_div(a: i64, b: i64) -> Result<i64, RuntimeError> {
@@ -557,33 +701,42 @@ fn floor_mod_i128(a: i128, b: i128) -> i128 {
     }
 }
 
-fn int_pow(base: i64, exp: i64) -> Result<i64, RuntimeError> {
+fn int_pow(base: i64, exp: i64) -> Result<Value, RuntimeError> {
     if exp < 0 {
-        return match base {
-            0 => Err(RuntimeError::DivisionByZero),
-            1 => Ok(1),
-            -1 => Ok(if exp % 2 == 0 { 1 } else { -1 }),
-            _ => Err(RuntimeError::ValueError(
-                "negative exponent is not supported for integer power".to_string(),
-            )),
-        };
+        if base == 0 {
+            return Err(RuntimeError::DivisionByZero);
+        }
+        return Ok(Value::Float((base as f64).powf(exp as f64)));
     }
 
     if exp == 0 || base == 1 {
-        return Ok(1);
+        return Ok(Value::Int(1));
     }
     if base == 0 {
-        return Ok(0);
+        return Ok(Value::Int(0));
     }
     if base == -1 {
-        return Ok(if exp % 2 == 0 { 1 } else { -1 });
+        return Ok(Value::Int(if exp % 2 == 0 { 1 } else { -1 }));
     }
 
     let exp_u32 = u32::try_from(exp)
         .map_err(|_| RuntimeError::ArithmeticOverflow("integer power overflow".to_string()))?;
 
     base.checked_pow(exp_u32)
+        .map(Value::Int)
         .ok_or_else(|| RuntimeError::ArithmeticOverflow("integer power overflow".to_string()))
+}
+
+fn float_pow(base: f64, exp: f64) -> Result<f64, RuntimeError> {
+    if base == 0.0 && exp < 0.0 {
+        return Err(RuntimeError::DivisionByZero);
+    }
+    if base < 0.0 && exp.fract() != 0.0 {
+        return Err(RuntimeError::ValueError(
+            "cannot raise negative number to fractional power".to_string(),
+        ));
+    }
+    Ok(base.powf(exp))
 }
 
 fn mod_pow(base: i64, exp: i64, modulus: i64) -> Result<i64, RuntimeError> {

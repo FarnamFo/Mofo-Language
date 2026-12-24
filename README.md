@@ -9,8 +9,8 @@ Mofo Language is a static-typed, interpreted programming language inspired by Py
 ## Features
 - **Static Typing**: Variables are declared with a type (e.g., `name: str = "value"`).
 - **Python-like Syntax**: Easy to read and write.
-- **Built-in `printf`, `inputf`, & `typef` Functions**: Print output, read user input, and inspect runtime types (`<class 'str'>`, `<class 'int'>`, `<class 'bool'>`, `<class 'type'>`).
-- **Variable Declaration and Usage**: Supports `str`, `int`, `bool`, and `type` static types.
+- **Built-in `printf`, `inputf`, & `typef` Functions**: Print output, read user input, and inspect runtime types (`<class 'str'>`, `<class 'int'>`, `<class 'float'>`, `<class 'bool'>`, `<class 'type'>`).
+- **Variable Declaration and Usage**: Supports `str`, `int`, `float`, `bool`, and `type` static types.
 
 ## Installation
 
@@ -135,13 +135,14 @@ sudo dpkg -i mofo_0.2.0_amd64.deb
   <class 'int'>
   <class 'type'>
   ```
-- **Integer Operations & Built-in Math/Conversion Functions**:
-  - **Operators**: `+`, `-`, `*`, `/`, `//` (floor division), `%` (floor modulo), `**` (power), unary `+`/`-`, and `()` grouping.
-  - **Functions**: `intf([x])`, `strf([x])`, `absf(x)`, `powf(base, exp[, mod])`, `minf(a, ...)`, `maxf(a, ...)`.
+- **Numeric Operations & Built-in Math/Conversion Functions**:
+  - **Operators**: `+`, `-`, `*`, `/` (true float division), `//` (floor division), `%` (floor modulo), `**` (power), unary `+`/`-`, and `()` grouping, with `int` + `float` promotion.
+  - **Functions**: `intf([x])`, `floatf([x])`, `strf([x])`, `absf(x)`, `powf(base, exp[, mod])`, `minf(a, ...)`, `maxf(a, ...)`.
   ```mofo
   sum: int = (10 + 5) * 2
+  half: float = 5 / 2
   power: int = powf(2, 8)
-  parsed: int = intf("42")
+  parsed: float = floatf("3.14")
   printf(absf(-sum))
   ```
 - **Booleans, Comparisons & Logic (`bool`, `boolf`)**:

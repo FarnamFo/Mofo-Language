@@ -6,6 +6,7 @@ use std::str::FromStr;
 pub enum DataType {
     Str,
     Int,
+    Float,
     Bool,
     Type,
 }
@@ -16,6 +17,7 @@ impl DataType {
         match self {
             Self::Str => "str",
             Self::Int => "int",
+            Self::Float => "float",
             Self::Bool => "bool",
             Self::Type => "type",
         }
@@ -35,6 +37,7 @@ impl FromStr for DataType {
         match s {
             "str" => Ok(Self::Str),
             "int" => Ok(Self::Int),
+            "float" => Ok(Self::Float),
             "bool" => Ok(Self::Bool),
             "type" => Ok(Self::Type),
             other => Err(format!("Unsupported type '{}'.", other)),

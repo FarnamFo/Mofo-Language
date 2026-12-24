@@ -74,6 +74,10 @@ impl<'a> LexCursor<'a> {
         self.input[self.position..].chars().next()
     }
 
+    fn peek_nth_char(&self, n: usize) -> Option<char> {
+        self.input[self.position..].chars().nth(n)
+    }
+
     fn advance(&mut self, ch: char) {
         self.position += ch.len_utf8();
         if ch == '\n' {
@@ -357,6 +361,9 @@ impl<'a> LexCursor<'a> {
                     }
                 }
                 '"' => return self.read_string(span),
+                '.' if self.peek_nth_char(1).is_some_and(|c| c.is_ascii_digit()) => {
+                    return self.read_number(span);
+                }
                 '0'..='9' => return self.read_number(span),
                 'a'..='z' | 'A'..='Z' | '_' => return Ok(self.read_identifier_or_keyword(span)),
                 other => {
@@ -396,17 +403,41 @@ impl<'a> LexCursor<'a> {
 
     fn read_number(&mut self, start_span: Span) -> Result<SpannedToken, CompileError> {
         let start = self.position;
+        let mut is_float = false;
 
-        while let Some(ch) = self.peek_char() {
-            if ch.is_ascii_digit() {
-                self.advance(ch);
-            } else {
-                break;
+        if self.peek_char() == Some('.') {
+            is_float = true;
+            self.advance('.');
+            self.consume_digits();
+        } else {
+            self.consume_digits();
+            if self.peek_char() == Some('.') {
+                is_float = true;
+                self.advance('.');
+                self.consume_digits();
+            }
+        }
+
+        if matches!(self.peek_char(), Some('e' | 'E')) {
+            let has_valid_exp = match self.peek_nth_char(1) {
+                Some('+' | '-') => self.peek_nth_char(2).is_some_and(|c| c.is_ascii_digit()),
+                Some(c) => c.is_ascii_digit(),
+                None => false,
+            };
+
+            if has_valid_exp {
+                is_float = true;
+                let exp_ch = self.peek_char().expect("checked e/E");
+                self.advance(exp_ch);
+                if let Some(sign @ ('+' | '-')) = self.peek_char() {
+                    self.advance(sign);
+                }
+                self.consume_digits();
             }
         }
 
         if let Some(ch) = self.peek_char() {
-            if ch.is_alphabetic() || ch == '_' {
+            if ch.is_alphabetic() || ch == '_' || ch == '.' {
                 let err_span = self.current_span();
                 return Err(CompileError::UnexpectedCharacter {
                     ch,
@@ -416,10 +447,27 @@ impl<'a> LexCursor<'a> {
             }
         }
 
+        let raw = self.input[start..self.position].to_string();
+        let token = if is_float {
+            Token::FloatLiteral(raw)
+        } else {
+            Token::IntLiteral(raw)
+        };
+
         Ok(SpannedToken {
-            token: Token::IntLiteral(self.input[start..self.position].to_string()),
+            token,
             span: start_span,
         })
+    }
+
+    fn consume_digits(&mut self) {
+        while let Some(ch) = self.peek_char() {
+            if ch.is_ascii_digit() {
+                self.advance(ch);
+            } else {
+                break;
+            }
+        }
     }
 
     fn read_identifier_or_keyword(&mut self, start_span: Span) -> SpannedToken {

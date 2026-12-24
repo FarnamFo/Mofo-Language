@@ -376,7 +376,7 @@ printf(-7 // -2)
 printf(-7 % -2)";
 
     let output = run_source_captured(source).expect("floor div/mod should succeed");
-    assert_eq!(output, vec!["3", "3", "-4", "1", "-4", "-1", "3", "-1"]);
+    assert_eq!(output, vec!["3.5", "3", "-4", "1", "-4", "-1", "3", "-1"]);
 }
 
 #[test]
@@ -576,19 +576,22 @@ x += 3
 x -= 2
 x *= 2
 x //= 5
-x /= 2
+x //= 2
 x **= 3
 x %= 5
+f: float = 10.0
+f /= 4
 msg: str = \"Mofo\"
 msg += \" Lang\"
 flag: bool = True
 flag = False
 printf(x)
+printf(f)
 printf(msg)
 printf(flag)";
 
     let output = run_source_captured(source).expect("reassignment should succeed");
-    assert_eq!(output, vec!["2", "Mofo Lang", "False"]);
+    assert_eq!(output, vec!["2", "2.5", "Mofo Lang", "False"]);
 }
 
 #[test]
@@ -720,4 +723,98 @@ fn test_control_flow_and_indentation_errors() {
     let same_line = run_source_captured("x: int = 1 y: int = 2")
         .expect_err("two statements on one line must fail");
     assert!(same_line.to_string().contains("Expected newline after statement"));
+}
+
+#[test]
+fn test_float_type_true_division_and_builtins() {
+    let source = "\
+pi: float = 3.14
+half: float = .5
+sci: float = 1.5e-2
+div_exact: float = 4 / 2
+div_frac: float = 5 / 2
+neg_pow: float = 2 ** -1
+mixed: float = 2 + 0.5 * 3
+printf(pi)
+printf(half)
+printf(sci)
+printf(div_exact)
+printf(div_frac)
+printf(neg_pow)
+printf(mixed)
+printf(typef(div_exact))
+printf(floatf())
+printf(floatf(7))
+printf(floatf(\"  -3.5  \"))
+printf(intf(3.9))
+printf(intf(-3.9))
+printf(absf(-2.25))
+printf(powf(9.0, 0.5))
+printf(minf(3, 1.5, 4))
+printf(maxf(3, 5.5, 4))
+printf(2 == 2.0)
+printf(2 < 2.5)
+printf(boolf(0.0))
+printf(boolf(0.1))";
+
+    let output = run_source_captured(source).expect("float program should succeed");
+    assert_eq!(
+        output,
+        vec![
+            "3.14",
+            "0.5",
+            "0.015",
+            "2.0",
+            "2.5",
+            "0.5",
+            "3.5",
+            "<class 'float'>",
+            "0.0",
+            "7.0",
+            "-3.5",
+            "3",
+            "-3",
+            "2.25",
+            "3.0",
+            "1.5",
+            "5.5",
+            "True",
+            "True",
+            "False",
+            "True",
+        ]
+    );
+}
+
+#[test]
+fn test_float_floor_div_mod_and_errors() {
+    let source = "\
+printf(7.5 // 2)
+printf(-7.0 // 2.0)
+printf(-7.5 % 2.0)";
+    let output = run_source_captured(source).expect("float floor div/mod should succeed");
+    assert_eq!(output, vec!["3.0", "-4.0", "0.5"]);
+
+    let div_zero = run_source_captured("x: float = 1.0 / 0.0")
+        .expect_err("float division by zero must fail");
+    assert!(div_zero.to_string().contains("ZeroDivisionError"));
+
+    let mismatch = run_source_captured("x: int = 5 / 2")
+        .expect_err("assigning true division float to int must fail");
+    assert_eq!(
+        mismatch.to_string(),
+        "Execution Error: Type mismatch for variable 'x': expected 'int', got 'float'."
+    );
+
+    let bad_float = run_source_captured("x: float = floatf(\"abc\")")
+        .expect_err("invalid floatf string must fail");
+    assert!(bad_float.to_string().contains("ValueError"));
+
+    let bad_pow = run_source_captured("x: float = (-2.0) ** 0.5")
+        .expect_err("negative float base with fractional exponent must fail");
+    assert!(bad_pow.to_string().contains("ValueError"));
+
+    let bad_dot = run_source_captured("x: float = 1.2.3")
+        .expect_err("malformed float literal must fail");
+    assert!(bad_dot.to_string().contains("Lexing Error at 1:15:"));
 }

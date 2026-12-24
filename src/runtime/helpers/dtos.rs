@@ -2,7 +2,7 @@ use crate::runtime::domain::entities::instruction::Instruction;
 use crate::runtime::domain::enums::ExecutionStatus;
 
 /// Boundary input passed to `ExecutionService`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ExecuteProgramRequest {
     pub instructions: Vec<Instruction>,
 }

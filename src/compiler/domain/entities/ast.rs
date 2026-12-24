@@ -37,6 +37,7 @@ pub enum BuiltinFn {
     Inputf,
     Typef,
     Intf,
+    Floatf,
     Strf,
     Boolf,
     Absf,
@@ -52,6 +53,7 @@ impl BuiltinFn {
             "inputf" => Some(Self::Inputf),
             "typef" => Some(Self::Typef),
             "intf" => Some(Self::Intf),
+            "floatf" => Some(Self::Floatf),
             "strf" => Some(Self::Strf),
             "boolf" => Some(Self::Boolf),
             "absf" => Some(Self::Absf),
@@ -67,6 +69,7 @@ impl BuiltinFn {
             Self::Inputf => "inputf",
             Self::Typef => "typef",
             Self::Intf => "intf",
+            Self::Floatf => "floatf",
             Self::Strf => "strf",
             Self::Boolf => "boolf",
             Self::Absf => "absf",
@@ -78,7 +81,7 @@ impl BuiltinFn {
 }
 
 /// Top-level and block AST statements produced by the parser.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ASTNode {
     PrintStatement(Box<Expression>),
     ExpressionStatement(Box<Expression>),
@@ -111,11 +114,12 @@ pub enum ASTNode {
 }
 
 /// Expressions evaluated within statements.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Expression {
     Variable(String),
     StringLiteral(String),
     IntLiteral(i64),
+    FloatLiteral(f64),
     BoolLiteral(bool),
     Unary {
         op: UnaryOp,
@@ -137,7 +141,7 @@ pub enum Expression {
 }
 
 /// Parsed program unit containing ordered statements.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Program {
     pub statements: Vec<ASTNode>,
 }

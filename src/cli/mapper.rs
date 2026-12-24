@@ -66,6 +66,7 @@ fn map_expression(expr: Expression) -> EvalExpr {
         Expression::Variable(name) => EvalExpr::Variable(name),
         Expression::StringLiteral(value) => EvalExpr::StringLiteral(value),
         Expression::IntLiteral(value) => EvalExpr::IntLiteral(value),
+        Expression::FloatLiteral(value) => EvalExpr::FloatLiteral(value),
         Expression::BoolLiteral(value) => EvalExpr::BoolLiteral(value),
         Expression::Unary { op, operand } => EvalExpr::Unary {
             op: map_unary_op(op),
@@ -128,6 +129,7 @@ fn map_builtin(func: BuiltinFn) -> RuntimeBuiltin {
         BuiltinFn::Inputf => RuntimeBuiltin::Inputf,
         BuiltinFn::Typef => RuntimeBuiltin::Typef,
         BuiltinFn::Intf => RuntimeBuiltin::Intf,
+        BuiltinFn::Floatf => RuntimeBuiltin::Floatf,
         BuiltinFn::Strf => RuntimeBuiltin::Strf,
         BuiltinFn::Boolf => RuntimeBuiltin::Boolf,
         BuiltinFn::Absf => RuntimeBuiltin::Absf,

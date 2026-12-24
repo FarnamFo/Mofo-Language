@@ -37,6 +37,7 @@ pub enum RuntimeBuiltin {
     Inputf,
     Typef,
     Intf,
+    Floatf,
     Strf,
     Boolf,
     Absf,
@@ -46,7 +47,7 @@ pub enum RuntimeBuiltin {
 }
 
 /// Executable runtime instructions decoupled from compiler AST types.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Instruction {
     Print(EvalExpr),
     Evaluate(EvalExpr),
@@ -79,11 +80,12 @@ pub enum Instruction {
 }
 
 /// Expressions evaluated at runtime.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum EvalExpr {
     Variable(String),
     StringLiteral(String),
     IntLiteral(i64),
+    FloatLiteral(f64),
     BoolLiteral(bool),
     Unary {
         op: RuntimeUnaryOp,

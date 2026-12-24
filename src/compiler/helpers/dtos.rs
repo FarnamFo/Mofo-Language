@@ -13,7 +13,7 @@ pub struct CompileSourceRequest {
 }
 
 /// Boundary output returned by `CompileService`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CompileResult {
     pub program: Program,
 }

@@ -539,6 +539,20 @@ impl<'a> ParseCursor<'a> {
                         )
                     })
             }
+            Some(Token::FloatLiteral(raw)) => {
+                let span = self.current_span();
+                let raw_float = raw.clone();
+                self.consume();
+                raw_float
+                    .parse::<f64>()
+                    .map(Expression::FloatLiteral)
+                    .map_err(|_| {
+                        CompileError::parse(
+                            format!("Invalid float literal '{}'.", raw_float),
+                            span,
+                        )
+                    })
+            }
             Some(Token::BoolLiteral(value)) => {
                 let expr = Expression::BoolLiteral(*value);
                 self.consume();
@@ -596,9 +610,11 @@ impl<'a> ParseCursor<'a> {
         call_span: Option<Span>,
     ) -> Result<(), CompileError> {
         let valid = match func {
-            BuiltinFn::Inputf | BuiltinFn::Intf | BuiltinFn::Strf | BuiltinFn::Boolf => {
-                count <= 1
-            }
+            BuiltinFn::Inputf
+            | BuiltinFn::Intf
+            | BuiltinFn::Floatf
+            | BuiltinFn::Strf
+            | BuiltinFn::Boolf => count <= 1,
             BuiltinFn::Typef | BuiltinFn::Absf => count == 1,
             BuiltinFn::Powf => count == 2 || count == 3,
             BuiltinFn::Minf | BuiltinFn::Maxf => count >= 1,
@@ -609,7 +625,11 @@ impl<'a> ParseCursor<'a> {
         }
 
         let expected = match func {
-            BuiltinFn::Inputf | BuiltinFn::Intf | BuiltinFn::Strf | BuiltinFn::Boolf => "0 or 1",
+            BuiltinFn::Inputf
+            | BuiltinFn::Intf
+            | BuiltinFn::Floatf
+            | BuiltinFn::Strf
+            | BuiltinFn::Boolf => "0 or 1",
             BuiltinFn::Typef | BuiltinFn::Absf => "1",
             BuiltinFn::Powf => "2 or 3",
             BuiltinFn::Minf | BuiltinFn::Maxf => "at least 1",

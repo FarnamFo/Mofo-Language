@@ -37,6 +37,7 @@ pub enum Token {
     Identifier(String),
     StringLiteral(String),
     IntLiteral(String),
+    FloatLiteral(String),
     BoolLiteral(bool),
     Type(String),
     Colon,

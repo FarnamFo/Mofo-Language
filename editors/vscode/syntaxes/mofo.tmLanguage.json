@@ -28,8 +28,16 @@
       "match": "\\b(True|False)\\b"
     },
     "numbers": {
-      "name": "constant.numeric.integer.mofo",
-      "match": "(?<![A-Za-z0-9_])[0-9]+\\b"
+      "patterns": [
+        {
+          "name": "constant.numeric.float.mofo",
+          "match": "(?<![A-Za-z0-9_])([0-9]+\\.[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\b|(?<![A-Za-z0-9_])[0-9]+[eE][+-]?[0-9]+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.mofo",
+          "match": "(?<![A-Za-z0-9_])[0-9]+\\b"
+        }
+      ]
     },
     "keywords": {
       "patterns": [
@@ -45,11 +53,11 @@
     },
     "builtins": {
       "name": "support.function.builtin.mofo",
-      "match": "\\b(printf|inputf|typef|intf|strf|boolf|absf|powf|minf|maxf|rangef)\\b(?=\\s*\\()"
+      "match": "\\b(printf|inputf|typef|intf|floatf|strf|boolf|absf|powf|minf|maxf|rangef)\\b(?=\\s*\\()"
     },
     "types": {
       "name": "storage.type.mofo",
-      "match": "\\b(str|int|bool|type)\\b"
+      "match": "\\b(str|int|float|bool|type)\\b"
     },
     "operators": {
       "patterns": [

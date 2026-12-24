@@ -1,0 +1,11 @@
+# Float type, true division (/), and int/float promotion
+pi: float = 3.14159
+ratio: float = 5 / 2
+neg_pow: float = 2 ** -2
+
+printf(pi)
+printf(ratio)
+printf(typef(4 / 2))
+printf(neg_pow)
+printf(floatf("12.5") + 2)
+printf(intf(3.9))
