@@ -1,5 +1,5 @@
 use crate::compiler::domain::entities::ast::{
-    ASTNode, BinaryOp, BuiltinFn, Expression, Program, UnaryOp,
+    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, Program, UnaryOp,
 };
 use crate::compiler::domain::entities::token::{Span, SpannedToken, Token};
 use crate::compiler::domain::exceptions::compile_error::CompileError;
@@ -147,7 +147,80 @@ impl<'a> ParseCursor<'a> {
     }
 
     fn parse_expression(&mut self) -> Result<Expression, CompileError> {
-        self.parse_additive()
+        self.parse_or()
+    }
+
+    fn parse_or(&mut self) -> Result<Expression, CompileError> {
+        let mut expr = self.parse_and()?;
+
+        while self.current_token() == Some(&Token::KeywordOr) {
+            self.consume();
+            let right = self.parse_and()?;
+            expr = Expression::Binary {
+                op: BinaryOp::Or,
+                left: Box::new(expr),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(expr)
+    }
+
+    fn parse_and(&mut self) -> Result<Expression, CompileError> {
+        let mut expr = self.parse_not()?;
+
+        while self.current_token() == Some(&Token::KeywordAnd) {
+            self.consume();
+            let right = self.parse_not()?;
+            expr = Expression::Binary {
+                op: BinaryOp::And,
+                left: Box::new(expr),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(expr)
+    }
+
+    fn parse_not(&mut self) -> Result<Expression, CompileError> {
+        if self.current_token() == Some(&Token::KeywordNot) {
+            self.consume();
+            let operand = self.parse_not()?;
+            return Ok(Expression::Unary {
+                op: UnaryOp::Not,
+                operand: Box::new(operand),
+            });
+        }
+        self.parse_comparison()
+    }
+
+    fn parse_comparison(&mut self) -> Result<Expression, CompileError> {
+        let left = self.parse_additive()?;
+        let mut comparisons = Vec::new();
+
+        loop {
+            let op = match self.current_token() {
+                Some(Token::EqualEqual) => CompareOp::Eq,
+                Some(Token::NotEqual) => CompareOp::Ne,
+                Some(Token::Less) => CompareOp::Lt,
+                Some(Token::LessEqual) => CompareOp::Le,
+                Some(Token::Greater) => CompareOp::Gt,
+                Some(Token::GreaterEqual) => CompareOp::Ge,
+                _ => break,
+            };
+            self.consume();
+            let right = self.parse_additive()?;
+            comparisons.push((op, right));
+        }
+
+        if comparisons.is_empty() {
+            Ok(left)
+        } else {
+            Ok(Expression::Comparison {
+                left: Box::new(left),
+                comparisons,
+            })
+        }
     }
 
     fn parse_additive(&mut self) -> Result<Expression, CompileError> {
@@ -262,6 +335,11 @@ impl<'a> ParseCursor<'a> {
                         )
                     })
             }
+            Some(Token::BoolLiteral(value)) => {
+                let expr = Expression::BoolLiteral(*value);
+                self.consume();
+                Ok(expr)
+            }
             Some(Token::ParenOpen) => {
                 self.consume();
                 let expr = self.parse_expression()?;
@@ -326,7 +404,9 @@ impl<'a> ParseCursor<'a> {
         call_span: Option<Span>,
     ) -> Result<(), CompileError> {
         let valid = match func {
-            BuiltinFn::Inputf | BuiltinFn::Intf | BuiltinFn::Strf => count <= 1,
+            BuiltinFn::Inputf | BuiltinFn::Intf | BuiltinFn::Strf | BuiltinFn::Boolf => {
+                count <= 1
+            }
             BuiltinFn::Typef | BuiltinFn::Absf => count == 1,
             BuiltinFn::Powf => count == 2 || count == 3,
             BuiltinFn::Minf | BuiltinFn::Maxf => count >= 1,
@@ -337,7 +417,7 @@ impl<'a> ParseCursor<'a> {
         }
 
         let expected = match func {
-            BuiltinFn::Inputf | BuiltinFn::Intf | BuiltinFn::Strf => "0 or 1",
+            BuiltinFn::Inputf | BuiltinFn::Intf | BuiltinFn::Strf | BuiltinFn::Boolf => "0 or 1",
             BuiltinFn::Typef | BuiltinFn::Absf => "1",
             BuiltinFn::Powf => "2 or 3",
             BuiltinFn::Minf | BuiltinFn::Maxf => "at least 1",

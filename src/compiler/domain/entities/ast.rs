@@ -3,6 +3,7 @@
 pub enum UnaryOp {
     Plus,
     Minus,
+    Not,
 }
 
 /// Binary operators supported in expressions.
@@ -15,6 +16,19 @@ pub enum BinaryOp {
     FloorDiv,
     Mod,
     Pow,
+    And,
+    Or,
+}
+
+/// Comparison operators (supports Python-style chaining).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
 }
 
 /// Built-in value-returning functions in Mofo Language.
@@ -24,6 +38,7 @@ pub enum BuiltinFn {
     Typef,
     Intf,
     Strf,
+    Boolf,
     Absf,
     Powf,
     Minf,
@@ -38,6 +53,7 @@ impl BuiltinFn {
             "typef" => Some(Self::Typef),
             "intf" => Some(Self::Intf),
             "strf" => Some(Self::Strf),
+            "boolf" => Some(Self::Boolf),
             "absf" => Some(Self::Absf),
             "powf" => Some(Self::Powf),
             "minf" => Some(Self::Minf),
@@ -52,6 +68,7 @@ impl BuiltinFn {
             Self::Typef => "typef",
             Self::Intf => "intf",
             Self::Strf => "strf",
+            Self::Boolf => "boolf",
             Self::Absf => "absf",
             Self::Powf => "powf",
             Self::Minf => "minf",
@@ -78,6 +95,7 @@ pub enum Expression {
     Variable(String),
     StringLiteral(String),
     IntLiteral(i64),
+    BoolLiteral(bool),
     Unary {
         op: UnaryOp,
         operand: Box<Expression>,
@@ -86,6 +104,10 @@ pub enum Expression {
         op: BinaryOp,
         left: Box<Expression>,
         right: Box<Expression>,
+    },
+    Comparison {
+        left: Box<Expression>,
+        comparisons: Vec<(CompareOp, Expression)>,
     },
     BuiltinCall {
         func: BuiltinFn,

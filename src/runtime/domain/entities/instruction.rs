@@ -3,6 +3,7 @@
 pub enum RuntimeUnaryOp {
     Plus,
     Minus,
+    Not,
 }
 
 /// Binary operators evaluated at runtime.
@@ -15,6 +16,19 @@ pub enum RuntimeBinaryOp {
     FloorDiv,
     Mod,
     Pow,
+    And,
+    Or,
+}
+
+/// Comparison operators evaluated at runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeCompareOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
 }
 
 /// Built-in value-returning functions evaluated at runtime.
@@ -24,6 +38,7 @@ pub enum RuntimeBuiltin {
     Typef,
     Intf,
     Strf,
+    Boolf,
     Absf,
     Powf,
     Minf,
@@ -48,6 +63,7 @@ pub enum EvalExpr {
     Variable(String),
     StringLiteral(String),
     IntLiteral(i64),
+    BoolLiteral(bool),
     Unary {
         op: RuntimeUnaryOp,
         operand: Box<EvalExpr>,
@@ -56,6 +72,10 @@ pub enum EvalExpr {
         op: RuntimeBinaryOp,
         left: Box<EvalExpr>,
         right: Box<EvalExpr>,
+    },
+    Comparison {
+        left: Box<EvalExpr>,
+        comparisons: Vec<(RuntimeCompareOp, EvalExpr)>,
     },
     BuiltinCall {
         func: RuntimeBuiltin,

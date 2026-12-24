@@ -75,6 +75,15 @@ impl<'a> LexCursor<'a> {
         }
     }
 
+    fn consume_if(&mut self, expected: char) -> bool {
+        if self.peek_char() == Some(expected) {
+            self.advance(expected);
+            true
+        } else {
+            false
+        }
+    }
+
     fn skip_whitespace_and_comments(&mut self) {
         loop {
             while let Some(ch) = self.peek_char() {
@@ -127,10 +136,6 @@ impl<'a> LexCursor<'a> {
                 self.advance(ch);
                 Token::ParenClose
             }
-            '=' => {
-                self.advance(ch);
-                Token::Assign
-            }
             '+' => {
                 self.advance(ch);
                 Token::Plus
@@ -143,10 +148,45 @@ impl<'a> LexCursor<'a> {
                 self.advance(ch);
                 Token::Percent
             }
+            '=' => {
+                self.advance(ch);
+                if self.consume_if('=') {
+                    Token::EqualEqual
+                } else {
+                    Token::Assign
+                }
+            }
+            '!' => {
+                self.advance(ch);
+                if self.consume_if('=') {
+                    Token::NotEqual
+                } else {
+                    return Err(CompileError::UnexpectedCharacter {
+                        ch: '!',
+                        line: span.line,
+                        column: span.column,
+                    });
+                }
+            }
+            '<' => {
+                self.advance(ch);
+                if self.consume_if('=') {
+                    Token::LessEqual
+                } else {
+                    Token::Less
+                }
+            }
+            '>' => {
+                self.advance(ch);
+                if self.consume_if('=') {
+                    Token::GreaterEqual
+                } else {
+                    Token::Greater
+                }
+            }
             '*' => {
                 self.advance(ch);
-                if self.peek_char() == Some('*') {
-                    self.advance('*');
+                if self.consume_if('*') {
                     Token::DoubleStar
                 } else {
                     Token::Star
@@ -154,8 +194,7 @@ impl<'a> LexCursor<'a> {
             }
             '/' => {
                 self.advance(ch);
-                if self.peek_char() == Some('/') {
-                    self.advance('/');
+                if self.consume_if('/') {
                     Token::DoubleSlash
                 } else {
                     Token::Slash
@@ -163,7 +202,7 @@ impl<'a> LexCursor<'a> {
             }
             '"' => return self.read_string(span),
             '0'..='9' => return self.read_number(span),
-            'a'..='z' | 'A'..='Z' | '_' => return Ok(self.read_identifier_or_type(span)),
+            'a'..='z' | 'A'..='Z' | '_' => return Ok(self.read_identifier_or_keyword(span)),
             other => {
                 return Err(CompileError::UnexpectedCharacter {
                     ch: other,
@@ -226,7 +265,7 @@ impl<'a> LexCursor<'a> {
         })
     }
 
-    fn read_identifier_or_type(&mut self, start_span: Span) -> SpannedToken {
+    fn read_identifier_or_keyword(&mut self, start_span: Span) -> SpannedToken {
         let start = self.position;
 
         while let Some(ch) = self.peek_char() {
@@ -240,6 +279,11 @@ impl<'a> LexCursor<'a> {
         let word = &self.input[start..self.position];
         let token = match word {
             "printf" => Token::KeywordPrintf,
+            "and" => Token::KeywordAnd,
+            "or" => Token::KeywordOr,
+            "not" => Token::KeywordNot,
+            "True" => Token::BoolLiteral(true),
+            "False" => Token::BoolLiteral(false),
             _ if DataType::from_str(word).is_ok() => Token::Type(word.to_string()),
             _ => Token::Identifier(word.to_string()),
         };

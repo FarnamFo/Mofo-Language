@@ -1,7 +1,8 @@
+use std::cmp::Ordering;
 use std::str::FromStr;
 
 use crate::runtime::domain::entities::instruction::{
-    EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeUnaryOp,
+    EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeUnaryOp,
 };
 use crate::runtime::domain::entities::variable::{Value, VariableRecord};
 use crate::runtime::domain::enums::ExecutionStatus;
@@ -102,14 +103,57 @@ impl ExecutionService {
                 .ok_or_else(|| RuntimeError::UndefinedVariable(name.clone())),
             EvalExpr::StringLiteral(value) => Ok(Value::Str(value.clone())),
             EvalExpr::IntLiteral(value) => Ok(Value::Int(*value)),
+            EvalExpr::BoolLiteral(value) => Ok(Value::Bool(*value)),
+            EvalExpr::Unary {
+                op: RuntimeUnaryOp::Not,
+                operand,
+            } => {
+                let val = self.evaluate(operand)?;
+                Ok(Value::Bool(!val.is_truthy()))
+            }
             EvalExpr::Unary { op, operand } => {
                 let val = self.evaluate(operand)?;
                 evaluate_unary(*op, val)
+            }
+            EvalExpr::Binary {
+                op: RuntimeBinaryOp::And,
+                left,
+                right,
+            } => {
+                let lhs = self.evaluate(left)?;
+                if !lhs.is_truthy() {
+                    Ok(lhs)
+                } else {
+                    self.evaluate(right)
+                }
+            }
+            EvalExpr::Binary {
+                op: RuntimeBinaryOp::Or,
+                left,
+                right,
+            } => {
+                let lhs = self.evaluate(left)?;
+                if lhs.is_truthy() {
+                    Ok(lhs)
+                } else {
+                    self.evaluate(right)
+                }
             }
             EvalExpr::Binary { op, left, right } => {
                 let lhs = self.evaluate(left)?;
                 let rhs = self.evaluate(right)?;
                 evaluate_binary(*op, lhs, rhs)
+            }
+            EvalExpr::Comparison { left, comparisons } => {
+                let mut current = self.evaluate(left)?;
+                for (op, right_expr) in comparisons {
+                    let next = self.evaluate(right_expr)?;
+                    if !compare_values(*op, &current, &next)? {
+                        return Ok(Value::Bool(false));
+                    }
+                    current = next;
+                }
+                Ok(Value::Bool(true))
             }
             EvalExpr::BuiltinCall { func, args } => self.evaluate_builtin(*func, args),
         }
@@ -148,6 +192,9 @@ impl ExecutionService {
             RuntimeBuiltin::Strf => Ok(Value::Str(
                 args.first().map(ToString::to_string).unwrap_or_default(),
             )),
+            RuntimeBuiltin::Boolf => Ok(Value::Bool(
+                args.first().is_some_and(Value::is_truthy),
+            )),
             RuntimeBuiltin::Absf => {
                 let n = expect_int("absf", &args[0])?;
                 n.checked_abs()
@@ -174,6 +221,7 @@ fn evaluate_unary(op: RuntimeUnaryOp, value: Value) -> Result<Value, RuntimeErro
     let op_symbol = match op {
         RuntimeUnaryOp::Plus => "+",
         RuntimeUnaryOp::Minus => "-",
+        RuntimeUnaryOp::Not => "not",
     };
 
     let Value::Int(n) = value else {
@@ -189,6 +237,7 @@ fn evaluate_unary(op: RuntimeUnaryOp, value: Value) -> Result<Value, RuntimeErro
             .checked_neg()
             .map(Value::Int)
             .ok_or_else(|| RuntimeError::ArithmeticOverflow("integer negation overflow".to_string())),
+        RuntimeUnaryOp::Not => unreachable!("handled in evaluate()"),
     }
 }
 
@@ -213,12 +262,57 @@ fn evaluate_binary(op: RuntimeBinaryOp, lhs: Value, rhs: Value) -> Result<Value,
             RuntimeBinaryOp::Div | RuntimeBinaryOp::FloorDiv => floor_div(a, b).map(Value::Int),
             RuntimeBinaryOp::Mod => floor_mod(a, b).map(Value::Int),
             RuntimeBinaryOp::Pow => int_pow(a, b).map(Value::Int),
+            RuntimeBinaryOp::And | RuntimeBinaryOp::Or => unreachable!("handled in evaluate()"),
         },
         (op, l, r) => Err(RuntimeError::InvalidOperatorTypes {
             op: binary_op_symbol(op),
             left: l.data_type(),
             right: r.data_type(),
         }),
+    }
+}
+
+fn compare_values(
+    op: RuntimeCompareOp,
+    lhs: &Value,
+    rhs: &Value,
+) -> Result<bool, RuntimeError> {
+    match op {
+        RuntimeCompareOp::Eq => return Ok(lhs == rhs),
+        RuntimeCompareOp::Ne => return Ok(lhs != rhs),
+        _ => {}
+    }
+
+    let ord = match (lhs, rhs) {
+        (Value::Int(a), Value::Int(b)) => a.cmp(b),
+        (Value::Str(a), Value::Str(b)) => a.cmp(b),
+        (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
+        _ => {
+            return Err(RuntimeError::InvalidOperatorTypes {
+                op: compare_op_symbol(op),
+                left: lhs.data_type(),
+                right: rhs.data_type(),
+            });
+        }
+    };
+
+    Ok(match op {
+        RuntimeCompareOp::Lt => ord == Ordering::Less,
+        RuntimeCompareOp::Le => ord != Ordering::Greater,
+        RuntimeCompareOp::Gt => ord == Ordering::Greater,
+        RuntimeCompareOp::Ge => ord != Ordering::Less,
+        RuntimeCompareOp::Eq | RuntimeCompareOp::Ne => unreachable!(),
+    })
+}
+
+fn compare_op_symbol(op: RuntimeCompareOp) -> &'static str {
+    match op {
+        RuntimeCompareOp::Eq => "==",
+        RuntimeCompareOp::Ne => "!=",
+        RuntimeCompareOp::Lt => "<",
+        RuntimeCompareOp::Le => "<=",
+        RuntimeCompareOp::Gt => ">",
+        RuntimeCompareOp::Ge => ">=",
     }
 }
 
@@ -231,6 +325,8 @@ fn binary_op_symbol(op: RuntimeBinaryOp) -> &'static str {
         RuntimeBinaryOp::FloorDiv => "//",
         RuntimeBinaryOp::Mod => "%",
         RuntimeBinaryOp::Pow => "**",
+        RuntimeBinaryOp::And => "and",
+        RuntimeBinaryOp::Or => "or",
     }
 }
 

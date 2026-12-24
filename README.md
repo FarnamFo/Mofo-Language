@@ -9,8 +9,8 @@ Mofo Language is a static-typed, interpreted programming language inspired by Py
 ## Features
 - **Static Typing**: Variables are declared with a type (e.g., `name: str = "value"`).
 - **Python-like Syntax**: Easy to read and write.
-- **Built-in `printf`, `inputf`, & `typef` Functions**: Print output, read user input, and inspect runtime types (`<class 'str'>`, `<class 'int'>`, `<class 'type'>`).
-- **Variable Declaration and Usage**: Supports `str`, `int`, and `type` static types.
+- **Built-in `printf`, `inputf`, & `typef` Functions**: Print output, read user input, and inspect runtime types (`<class 'str'>`, `<class 'int'>`, `<class 'bool'>`, `<class 'type'>`).
+- **Variable Declaration and Usage**: Supports `str`, `int`, `bool`, and `type` static types.
 
 ## Installation
 
@@ -136,6 +136,15 @@ sudo dpkg -i mofo_0.2.0_amd64.deb
   power: int = powf(2, 8)
   parsed: int = intf("42")
   printf(absf(-sum))
+  ```
+- **Booleans, Comparisons & Logic (`bool`, `boolf`)**:
+  - Literals: `True`, `False`
+  - Comparisons (supports Python-style chaining): `==`, `!=`, `<`, `<=`, `>`, `>=`
+  - Logical operators (short-circuiting): `and`, `or`, `not`, plus `boolf([x])`
+  ```mofo
+  is_adult: bool = 18 <= 25 < 65
+  allowed: bool = is_adult and not False
+  printf(allowed)
   ```
 - **Printing (`printf`)**:
   ```mofo

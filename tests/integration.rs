@@ -480,3 +480,92 @@ fn test_line_and_column_error_reporting() {
         "Parsing Error at 2:5: Expected ':' after variable name 'b'."
     );
 }
+
+#[test]
+fn test_bool_type_comparisons_and_logical_operators() {
+    let source = "\
+a: bool = True
+b: bool = False
+c: bool = 1 < 5 <= 5 < 10
+d: bool = 1 < 5 < 3
+e: bool = not b and (10 > 3 or 2 == 5)
+printf(a)
+printf(b)
+printf(typef(a))
+printf(c)
+printf(d)
+printf(e)
+printf(\"abc\" < \"abd\")
+printf(1 == \"1\")
+printf(1 != \"1\")
+printf(boolf())
+printf(boolf(0))
+printf(boolf(-1))
+printf(boolf(\"\"))
+printf(boolf(\"ok\"))";
+
+    let output = run_source_captured(source).expect("bool program should succeed");
+    assert_eq!(
+        output,
+        vec![
+            "True",
+            "False",
+            "<class 'bool'>",
+            "True",
+            "False",
+            "True",
+            "True",
+            "False",
+            "True",
+            "False",
+            "False",
+            "True",
+            "False",
+            "True",
+        ]
+    );
+}
+
+#[test]
+fn test_logical_and_chained_comparison_short_circuiting() {
+    let source = "\
+x: bool = False and (1 / 0 == 0)
+y: bool = True or (1 / 0 == 0)
+z: bool = (1 > 2) and (1 / 0 == 0)
+chained: bool = 5 < 3 < (1 / 0)
+printf(x)
+printf(y)
+printf(z)
+printf(chained)
+printf(0 and 99)
+printf(7 and 99)
+printf(\"\" or \"fallback\")
+printf(\"ok\" or \"fallback\")";
+
+    let output = run_source_captured(source).expect("short-circuiting must avoid div by zero");
+    assert_eq!(
+        output,
+        vec!["False", "True", "False", "False", "0", "99", "fallback", "ok"]
+    );
+}
+
+#[test]
+fn test_bool_and_comparison_errors() {
+    let mismatch = run_source_captured("flag: bool = 1")
+        .expect_err("assigning int to bool must fail");
+    assert_eq!(
+        mismatch.to_string(),
+        "Execution Error: Type mismatch for variable 'flag': expected 'bool', got 'int'."
+    );
+
+    let bad_cmp = run_source_captured("flag: bool = 1 < \"2\"")
+        .expect_err("ordering int and str must fail");
+    assert!(bad_cmp.to_string().contains("Unsupported operand type(s) for '<'"));
+
+    let bad_bang = run_source_captured("flag: bool = !True")
+        .expect_err("lone '!' must fail lexing");
+    assert_eq!(
+        bad_bang.to_string(),
+        "Lexing Error at 1:14: Unexpected character '!'."
+    );
+}

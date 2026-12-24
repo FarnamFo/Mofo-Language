@@ -1,8 +1,8 @@
 use crate::compiler::domain::entities::ast::{
-    ASTNode, BinaryOp, BuiltinFn, Expression, Program, UnaryOp,
+    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, Program, UnaryOp,
 };
 use crate::runtime::domain::entities::instruction::{
-    EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeUnaryOp,
+    EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeUnaryOp,
 };
 
 /// Maps compiled AST statements into runtime instructions across context boundaries.
@@ -35,6 +35,7 @@ fn map_expression(expr: Expression) -> EvalExpr {
         Expression::Variable(name) => EvalExpr::Variable(name),
         Expression::StringLiteral(value) => EvalExpr::StringLiteral(value),
         Expression::IntLiteral(value) => EvalExpr::IntLiteral(value),
+        Expression::BoolLiteral(value) => EvalExpr::BoolLiteral(value),
         Expression::Unary { op, operand } => EvalExpr::Unary {
             op: map_unary_op(op),
             operand: Box::new(map_expression(*operand)),
@@ -43,6 +44,13 @@ fn map_expression(expr: Expression) -> EvalExpr {
             op: map_binary_op(op),
             left: Box::new(map_expression(*left)),
             right: Box::new(map_expression(*right)),
+        },
+        Expression::Comparison { left, comparisons } => EvalExpr::Comparison {
+            left: Box::new(map_expression(*left)),
+            comparisons: comparisons
+                .into_iter()
+                .map(|(op, rhs)| (map_compare_op(op), map_expression(rhs)))
+                .collect(),
         },
         Expression::BuiltinCall { func, args } => EvalExpr::BuiltinCall {
             func: map_builtin(func),
@@ -55,6 +63,7 @@ fn map_unary_op(op: UnaryOp) -> RuntimeUnaryOp {
     match op {
         UnaryOp::Plus => RuntimeUnaryOp::Plus,
         UnaryOp::Minus => RuntimeUnaryOp::Minus,
+        UnaryOp::Not => RuntimeUnaryOp::Not,
     }
 }
 
@@ -67,6 +76,19 @@ fn map_binary_op(op: BinaryOp) -> RuntimeBinaryOp {
         BinaryOp::FloorDiv => RuntimeBinaryOp::FloorDiv,
         BinaryOp::Mod => RuntimeBinaryOp::Mod,
         BinaryOp::Pow => RuntimeBinaryOp::Pow,
+        BinaryOp::And => RuntimeBinaryOp::And,
+        BinaryOp::Or => RuntimeBinaryOp::Or,
+    }
+}
+
+fn map_compare_op(op: CompareOp) -> RuntimeCompareOp {
+    match op {
+        CompareOp::Eq => RuntimeCompareOp::Eq,
+        CompareOp::Ne => RuntimeCompareOp::Ne,
+        CompareOp::Lt => RuntimeCompareOp::Lt,
+        CompareOp::Le => RuntimeCompareOp::Le,
+        CompareOp::Gt => RuntimeCompareOp::Gt,
+        CompareOp::Ge => RuntimeCompareOp::Ge,
     }
 }
 
@@ -76,6 +98,7 @@ fn map_builtin(func: BuiltinFn) -> RuntimeBuiltin {
         BuiltinFn::Typef => RuntimeBuiltin::Typef,
         BuiltinFn::Intf => RuntimeBuiltin::Intf,
         BuiltinFn::Strf => RuntimeBuiltin::Strf,
+        BuiltinFn::Boolf => RuntimeBuiltin::Boolf,
         BuiltinFn::Absf => RuntimeBuiltin::Absf,
         BuiltinFn::Powf => RuntimeBuiltin::Powf,
         BuiltinFn::Minf => RuntimeBuiltin::Minf,
