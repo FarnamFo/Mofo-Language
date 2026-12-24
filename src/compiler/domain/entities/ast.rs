@@ -165,6 +165,17 @@ pub enum ASTNode {
         op: Option<BinaryOp>,
         value: Spanned<Expression>,
     },
+    FieldReassignment {
+        target: Spanned<Expression>,
+        field: String,
+        op: Option<BinaryOp>,
+        value: Spanned<Expression>,
+    },
+    StructDef {
+        name: String,
+        fields: Vec<Parameter>,
+        invariants: Vec<Spanned<Expression>>,
+    },
     If {
         branches: Vec<(Spanned<Expression>, Vec<Spanned<ASTNode>>)>,
         else_body: Option<Vec<Spanned<ASTNode>>>,

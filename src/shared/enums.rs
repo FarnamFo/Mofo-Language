@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
 
@@ -13,12 +14,58 @@ pub enum DataType {
     List(Box<DataType>),
     Dict(Box<DataType>, Box<DataType>),
     Option(Box<DataType>),
+    Struct(String),
 }
 
 impl DataType {
     /// Returns `true` when this type can serve as a `dict[K, V]` key (`str`, `int`, or `bool`).
     pub fn is_valid_dict_key(&self) -> bool {
         matches!(self, Self::Str | Self::Int | Self::Bool)
+    }
+
+    /// Parses a type string allowing user-defined `struct` names from `known_structs`.
+    pub fn from_str_with_structs(
+        s: &str,
+        known_structs: &HashSet<String>,
+    ) -> Result<Self, String> {
+        let trimmed = s.trim();
+        match trimmed {
+            "str" => Ok(Self::Str),
+            "int" => Ok(Self::Int),
+            "float" => Ok(Self::Float),
+            "bool" => Ok(Self::Bool),
+            "type" => Ok(Self::Type),
+            other => {
+                if known_structs.contains(other) {
+                    return Ok(Self::Struct(other.to_string()));
+                }
+                if let Some(rest) = other.strip_prefix("list[").and_then(|r| r.strip_suffix(']')) {
+                    let inner = Self::from_str_with_structs(rest, known_structs)?;
+                    return Ok(Self::List(Box::new(inner)));
+                }
+                if let Some(rest) = other.strip_prefix("dict[").and_then(|r| r.strip_suffix(']')) {
+                    if let Some((raw_k, raw_v)) = split_top_level_comma(rest) {
+                        let key_type = Self::from_str_with_structs(raw_k, known_structs)?;
+                        if !key_type.is_valid_dict_key() {
+                            return Err(format!(
+                                "Unsupported dict key type '{}': keys must be 'str', 'int', or 'bool'.",
+                                key_type
+                            ));
+                        }
+                        let val_type = Self::from_str_with_structs(raw_v, known_structs)?;
+                        return Ok(Self::Dict(Box::new(key_type), Box::new(val_type)));
+                    }
+                }
+                if let Some(rest) = other.strip_prefix("Option[").and_then(|r| r.strip_suffix(']')) {
+                    let inner = Self::from_str_with_structs(rest, known_structs)?;
+                    if matches!(inner, Self::Option(_)) {
+                        return Err("Nested 'Option[Option[...]]' is not supported.".to_string());
+                    }
+                    return Ok(Self::Option(Box::new(inner)));
+                }
+                Err(format!("Unsupported type '{}'.", other))
+            }
+        }
     }
 
     /// Returns a human-readable type name string.
@@ -33,6 +80,7 @@ impl DataType {
             Self::List(inner) => format!("list[{}]", inner),
             Self::Dict(k, v) => format!("dict[{}, {}]", k, v),
             Self::Option(inner) => format!("Option[{}]", inner),
+            Self::Struct(name) => name.clone(),
         }
     }
 }
@@ -49,6 +97,7 @@ impl fmt::Display for DataType {
             Self::List(inner) => write!(f, "list[{}]", inner),
             Self::Dict(k, v) => write!(f, "dict[{}, {}]", k, v),
             Self::Option(inner) => write!(f, "Option[{}]", inner),
+            Self::Struct(name) => f.write_str(name),
         }
     }
 }
@@ -57,41 +106,7 @@ impl FromStr for DataType {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let trimmed = s.trim();
-        match trimmed {
-            "str" => Ok(Self::Str),
-            "int" => Ok(Self::Int),
-            "float" => Ok(Self::Float),
-            "bool" => Ok(Self::Bool),
-            "type" => Ok(Self::Type),
-            other => {
-                if let Some(rest) = other.strip_prefix("list[").and_then(|r| r.strip_suffix(']')) {
-                    let inner = Self::from_str(rest)?;
-                    return Ok(Self::List(Box::new(inner)));
-                }
-                if let Some(rest) = other.strip_prefix("dict[").and_then(|r| r.strip_suffix(']')) {
-                    if let Some((raw_k, raw_v)) = split_top_level_comma(rest) {
-                        let key_type = Self::from_str(raw_k)?;
-                        if !key_type.is_valid_dict_key() {
-                            return Err(format!(
-                                "Unsupported dict key type '{}': keys must be 'str', 'int', or 'bool'.",
-                                key_type
-                            ));
-                        }
-                        let val_type = Self::from_str(raw_v)?;
-                        return Ok(Self::Dict(Box::new(key_type), Box::new(val_type)));
-                    }
-                }
-                if let Some(rest) = other.strip_prefix("Option[").and_then(|r| r.strip_suffix(']')) {
-                    let inner = Self::from_str(rest)?;
-                    if matches!(inner, Self::Option(_)) {
-                        return Err("Nested 'Option[Option[...]]' is not supported.".to_string());
-                    }
-                    return Ok(Self::Option(Box::new(inner)));
-                }
-                Err(format!("Unsupported type '{}'.", other))
-            }
-        }
+        Self::from_str_with_structs(s, &HashSet::new())
     }
 }
 

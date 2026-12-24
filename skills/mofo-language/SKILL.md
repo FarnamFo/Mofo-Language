@@ -8,7 +8,7 @@ description: Write, static-check, contract-verify, and test Mofo Language (.mofo
 Use this skill whenever creating, editing, debugging, or testing `.mofo` source files.
 
 ## Quick Rules (Avoid Hallucinated Python)
-1. **Explicit types on declarations:** `name: type = value` (`str`, `int`, `float`, `bool`, `type`, `list[T]`, `dict[K, V]`, `Option[T]`). Use `Option[T]` + `if x != None:` narrowing or `unwrapf(getf(d, k), default)` for nullable values.
+1. **Explicit types on declarations:** `name: type = value` (`str`, `int`, `float`, `bool`, `type`, `list[T]`, `dict[K, V]`, `Option[T]`, or `struct` types). Use `Option[T]` + `if x != None:` narrowing or `unwrapf(getf(d, k), default)` for nullable values.
 2. **`*f` built-in names:** `printf(x)`, `inputf([p])`, `typef(x)`, `intf(x)`, `floatf(x)`, `strf(x)`, `boolf(x)`, `absf(x)`, `powf(b, e[, m])`, `minf(...)`, `maxf(...)`, `lenf(x)`, `keysf(d)`, `valuesf(d)`, `getf(d, k)`, `unwrapf(opt[, def])`, `appendf(xs, v)`, `popf(xs[, i])`, `sortf(xs)`, `splitf(s[, sep])`, `joinf(sep, xs)`, `trimf(s)`, `rangef(...)`, and `assertf(cond[, msg])`.
 3. **4-space indentation only:** Tabs trigger `IndentationError`.
 4. **Contracts at top of `def`:** Place `requires <bool>` and `ensures <bool>` (referencing `result` when `-> return_type` is set) immediately below `def ...:`.

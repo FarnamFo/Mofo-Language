@@ -523,6 +523,7 @@ impl<'a> LexCursor<'a> {
             "continue" => Token::KeywordContinue,
             "pass" => Token::KeywordPass,
             "def" => Token::KeywordDef,
+            "struct" => Token::KeywordStruct,
             "return" => Token::KeywordReturn,
             "requires" => Token::KeywordRequires,
             "ensures" => Token::KeywordEnsures,

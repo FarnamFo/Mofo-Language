@@ -35,6 +35,7 @@ pub enum Token {
     KeywordContinue,
     KeywordPass,
     KeywordDef,
+    KeywordStruct,
     KeywordReturn,
     KeywordRequires,
     KeywordEnsures,

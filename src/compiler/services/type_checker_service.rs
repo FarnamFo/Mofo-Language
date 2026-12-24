@@ -1,5 +1,4 @@
-use std::collections::HashMap;
-use std::str::FromStr;
+use std::collections::{HashMap, HashSet};
 
 use crate::compiler::domain::entities::ast::{
     ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, Parameter, Program, Spanned, UnaryOp,
@@ -40,6 +39,11 @@ struct FunctionSig {
     return_type: Option<DataType>,
 }
 
+#[derive(Debug, Clone)]
+struct StructSig {
+    fields: Vec<(String, DataType)>,
+}
+
 /// Static semantic & type checker running on the parsed AST before execution.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TypeCheckerService;
@@ -53,6 +57,24 @@ impl TypeCheckerService {
     pub fn check_program(&self, program: &Program) -> Result<(), CompileError> {
         let mut checker = TypeEnv::new();
 
+        for stmt in &program.statements {
+            if let ASTNode::StructDef { name, .. } = &stmt.node {
+                if !checker.struct_names.insert(name.clone()) {
+                    return Err(CompileError::type_error(
+                        format!("Duplicate struct definition '{}'.", name),
+                        stmt.span,
+                    ));
+                }
+            }
+        }
+
+        for stmt in &program.statements {
+            if let ASTNode::StructDef { name, fields, .. } = &stmt.node {
+                let sig = checker.build_struct_signature(name, fields, stmt.span)?;
+                checker.structs.insert(name.clone(), sig);
+            }
+        }
+
         // Pre-register top-level function signatures so forward/mutual calls typecheck.
         for stmt in &program.statements {
             if let ASTNode::FunctionDef {
@@ -62,7 +84,7 @@ impl TypeCheckerService {
                 ..
             } = &stmt.node
             {
-                let sig = TypeEnv::build_signature(params, return_type.as_deref(), stmt.span)?;
+                let sig = checker.build_signature(params, return_type.as_deref(), stmt.span)?;
                 checker.functions.insert(name.clone(), sig);
             }
         }
@@ -75,6 +97,8 @@ struct TypeEnv {
     globals: HashMap<String, DataType>,
     locals: Option<HashMap<String, DataType>>,
     functions: HashMap<String, FunctionSig>,
+    structs: HashMap<String, StructSig>,
+    struct_names: HashSet<String>,
     current_fn_name: Option<String>,
     current_return_type: Option<Option<DataType>>,
 }
@@ -85,27 +109,55 @@ impl TypeEnv {
             globals: HashMap::new(),
             locals: None,
             functions: HashMap::new(),
+            structs: HashMap::new(),
+            struct_names: HashSet::new(),
             current_fn_name: None,
             current_return_type: None,
         }
     }
 
+    fn parse_type(&self, raw: &str, span: Option<Span>) -> Result<DataType, CompileError> {
+        DataType::from_str_with_structs(raw, &self.struct_names)
+            .map_err(|msg| CompileError::type_error(msg, span))
+    }
+
+    fn build_struct_signature(
+        &self,
+        struct_name: &str,
+        fields: &[Parameter],
+        span: Option<Span>,
+    ) -> Result<StructSig, CompileError> {
+        let mut parsed_fields = Vec::with_capacity(fields.len());
+        let mut seen = HashSet::new();
+        for field in fields {
+            if !seen.insert(field.name.clone()) {
+                return Err(CompileError::type_error(
+                    format!("Duplicate field '{}' in struct '{}'.", field.name, struct_name),
+                    span,
+                ));
+            }
+            let dt = self.parse_type(&field.var_type, span)?;
+            parsed_fields.push((field.name.clone(), dt));
+        }
+        Ok(StructSig {
+            fields: parsed_fields,
+        })
+    }
+
     fn build_signature(
+        &self,
         params: &[Parameter],
         return_type: Option<&str>,
         span: Option<Span>,
     ) -> Result<FunctionSig, CompileError> {
         let mut parsed_params = Vec::with_capacity(params.len());
         for param in params {
-            let dt = DataType::from_str(&param.var_type)
-                .map_err(|msg| CompileError::type_error(msg, span))?;
+            let dt = self.parse_type(&param.var_type, span)?;
             parsed_params.push((param.name.clone(), dt));
         }
 
         let parsed_return = match return_type {
-            Some(rt) => {
-                Some(DataType::from_str(rt).map_err(|msg| CompileError::type_error(msg, span))?)
-            }
+            Some(rt) => Some(self.parse_type(rt, span)?),
             None => None,
         };
 
@@ -192,8 +244,7 @@ impl TypeEnv {
                 var_type,
                 value,
             } => {
-                let expected = DataType::from_str(var_type)
-                    .map_err(|msg| CompileError::type_error(msg, stmt.span))?;
+                let expected = self.parse_type(var_type, stmt.span)?;
                 let actual = self.require_value(value, Some(&expected))?;
                 if !actual.matches_expected(&expected) {
                     return Err(CompileError::type_error(
@@ -308,6 +359,127 @@ impl TypeEnv {
                 }
                 Ok(())
             }
+            ASTNode::FieldReassignment {
+                target,
+                field,
+                op,
+                value,
+            } => {
+                let target_type = self.require_value(target, None)?;
+                let field_type = match target_type {
+                    ExprType::Exact(DataType::Struct(s_name)) => {
+                        let sig = self.structs.get(&s_name).ok_or_else(|| {
+                            CompileError::type_error(
+                                format!("Unknown struct '{}'.", s_name),
+                                target.span.or(stmt.span),
+                            )
+                        })?;
+                        sig.fields
+                            .iter()
+                            .find(|(f_name, _)| f_name == field)
+                            .map(|(_, dt)| dt.clone())
+                            .ok_or_else(|| {
+                                CompileError::type_error(
+                                    format!("Struct '{}' has no field '{}'.", s_name, field),
+                                    target.span.or(stmt.span),
+                                )
+                            })?
+                    }
+                    ExprType::Dynamic => {
+                        self.require_value(value, None)?;
+                        return Ok(());
+                    }
+                    other => {
+                        return Err(CompileError::type_error(
+                            format!(
+                                "'{}' object does not support field assignment.",
+                                other.label()
+                            ),
+                            target.span.or(stmt.span),
+                        ));
+                    }
+                };
+
+                let expected_rhs = if op.is_none() { Some(&field_type) } else { None };
+                let rhs = self.require_value(value, expected_rhs)?;
+                let resulting = match op {
+                    None => rhs,
+                    Some(bin_op) => check_binary_types(
+                        *bin_op,
+                        ExprType::Exact(field_type.clone()),
+                        rhs,
+                        value,
+                        stmt.span,
+                    )?,
+                };
+                if !resulting.matches_expected(&field_type) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Type mismatch for field '{}': expected '{}', got '{}'.",
+                            field,
+                            field_type,
+                            resulting.label()
+                        ),
+                        value.span.or(stmt.span),
+                    ));
+                }
+                Ok(())
+            }
+            ASTNode::StructDef {
+                name,
+                fields,
+                invariants,
+            } => {
+                if self.locals.is_some() {
+                    return Err(CompileError::type_error(
+                        "struct definitions are only allowed at module top level.",
+                        stmt.span,
+                    ));
+                }
+                let sig = if let Some(existing) = self.structs.get(name).cloned() {
+                    existing
+                } else {
+                    self.struct_names.insert(name.clone());
+                    let built = self.build_struct_signature(name, fields, stmt.span)?;
+                    self.structs.insert(name.clone(), built.clone());
+                    built
+                };
+
+                if !invariants.is_empty() {
+                    let prev_locals = self.locals.take();
+                    let mut field_locals = HashMap::new();
+                    for (f_name, f_dt) in &sig.fields {
+                        field_locals.insert(f_name.clone(), f_dt.clone());
+                    }
+                    self.locals = Some(field_locals);
+
+                    let inv_res = (|| -> Result<(), CompileError> {
+                        for inv in invariants {
+                            let t = self.require_value(inv, Some(&DataType::Bool))?;
+                            if !t.matches_expected(&DataType::Bool) {
+                                return Err(CompileError::type_error(
+                                    format!(
+                                        "struct invariant must be 'bool', got '{}'.",
+                                        t.label()
+                                    ),
+                                    inv.span.or(stmt.span),
+                                ));
+                            }
+                            if matches!(eval_const_expr(inv), Some(v) if !v.is_truthy()) {
+                                return Err(CompileError::type_error(
+                                    "struct invariant is statically False.",
+                                    inv.span.or(stmt.span),
+                                ));
+                            }
+                        }
+                        Ok(())
+                    })();
+
+                    self.locals = prev_locals;
+                    inv_res?;
+                }
+                Ok(())
+            }
             ASTNode::If {
                 branches,
                 else_body,
@@ -414,7 +586,7 @@ impl TypeEnv {
                 contracts,
                 body,
             } => {
-                let sig = Self::build_signature(params, return_type.as_deref(), stmt.span)?;
+                let sig = self.build_signature(params, return_type.as_deref(), stmt.span)?;
                 self.functions.insert(name.clone(), sig.clone());
 
                 let prev_locals = self.locals.take();
@@ -755,6 +927,37 @@ impl TypeEnv {
             }
             Expression::BuiltinCall { func, args } => self.check_builtin(*func, args, expr.span),
             Expression::FunctionCall { name, args } => {
+                if let Some(struct_sig) = self.structs.get(name).cloned() {
+                    if args.len() != struct_sig.fields.len() {
+                        return Err(CompileError::type_error(
+                            format!(
+                                "{}() expected {} argument(s), got {}.",
+                                name,
+                                struct_sig.fields.len(),
+                                args.len()
+                            ),
+                            expr.span,
+                        ));
+                    }
+                    for (arg_expr, (field_name, expected_type)) in
+                        args.iter().zip(struct_sig.fields.iter())
+                    {
+                        let actual = self.require_value(arg_expr, Some(expected_type))?;
+                        if !actual.matches_expected(expected_type) {
+                            return Err(CompileError::type_error(
+                                format!(
+                                    "Type mismatch for field '{}': expected '{}', got '{}'.",
+                                    field_name,
+                                    expected_type,
+                                    actual.label()
+                                ),
+                                arg_expr.span.or(expr.span),
+                            ));
+                        }
+                    }
+                    return Ok(Some(ExprType::Exact(DataType::Struct(name.clone()))));
+                }
+
                 let sig = self.functions.get(name).cloned().ok_or_else(|| {
                     CompileError::type_error(format!("Unknown function '{}'.", name), expr.span)
                 })?;
@@ -791,14 +994,38 @@ impl TypeEnv {
                 Ok(sig.return_type.map(ExprType::Exact))
             }
             Expression::MemberAccess { object, member } => {
-                self.require_value(object, None)?;
-                Err(CompileError::type_error(
-                    format!(
-                        "Unsupported attribute access '.{}' (use '*f' built-ins or an imported module).",
-                        member
-                    ),
-                    expr.span,
-                ))
+                let obj_type = self.require_value(object, None)?;
+                match obj_type {
+                    ExprType::Exact(DataType::Struct(s_name)) => {
+                        let sig = self.structs.get(&s_name).ok_or_else(|| {
+                            CompileError::type_error(
+                                format!("Unknown struct '{}'.", s_name),
+                                object.span.or(expr.span),
+                            )
+                        })?;
+                        let field_dt = sig
+                            .fields
+                            .iter()
+                            .find(|(f_name, _)| f_name == member)
+                            .map(|(_, dt)| dt.clone())
+                            .ok_or_else(|| {
+                                CompileError::type_error(
+                                    format!("Struct '{}' has no field '{}'.", s_name, member),
+                                    expr.span,
+                                )
+                            })?;
+                        Ok(Some(ExprType::Exact(field_dt)))
+                    }
+                    ExprType::Dynamic => Ok(Some(ExprType::Dynamic)),
+                    other => Err(CompileError::type_error(
+                        format!(
+                            "Unsupported attribute access '.{}' on type '{}' (use '*f' built-ins, struct fields, or an imported module).",
+                            member,
+                            other.label()
+                        ),
+                        expr.span,
+                    )),
+                }
             }
             Expression::MethodCall { object, method, .. } => {
                 self.require_value(object, None)?;

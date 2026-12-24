@@ -94,6 +94,17 @@ pub enum Instruction {
         op: Option<RuntimeBinaryOp>,
         value: EvalExpr,
     },
+    FieldReassign {
+        target: EvalExpr,
+        field: String,
+        op: Option<RuntimeBinaryOp>,
+        value: EvalExpr,
+    },
+    StructDef {
+        name: String,
+        fields: Vec<RuntimeParam>,
+        invariants: Vec<EvalExpr>,
+    },
     If {
         branches: Vec<(EvalExpr, Vec<Instruction>)>,
         else_body: Option<Vec<Instruction>>,
@@ -170,5 +181,9 @@ pub enum EvalExpr {
     FunctionCall {
         name: String,
         args: Vec<EvalExpr>,
+    },
+    MemberAccess {
+        object: Box<EvalExpr>,
+        member: String,
     },
 }

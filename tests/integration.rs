@@ -2170,3 +2170,82 @@ fn test_module_import_error_cases() {
         .to_string()
         .contains("import statements are only allowed at module top level."));
 }
+
+#[test]
+fn test_struct_records_nested_fields_invariants_and_imports() {
+    let dir = TempTestDir::new("struct_mod");
+    dir.write(
+        "geo.mofo",
+        "struct Point:\n    x: float\n    y: float\n    requires x >= 0.0 and y >= 0.0\n\ndef move_x(p: Point, dx: float):\n    p.x += dx\n",
+    );
+    let main_file = dir.write(
+        "main.mofo",
+        "from geo import Point, move_x\n\nstruct Box:\n    origin: Point\n    items: list[Option[int]]\n\np: Point = Point(1.0, 2.0)\nb: Box = Box(p, [1, None])\nb.origin.y += 3.0\nmove_x(p, 4.0)\nappendf(b.items, 7)\nmaybe_box: Option[Box] = b\nprintf(p.x)\nprintf(p.y)\nprintf(b.items)\nprintf(maybe_box != None)\n",
+    );
+
+    let bin = env!("CARGO_BIN_EXE_mofo");
+    let run_out = Command::new(bin)
+        .arg("--json")
+        .arg(&main_file)
+        .output()
+        .expect("run struct module main.mofo");
+    assert!(run_out.status.success(), "run failed: {:?}", run_out);
+    let stdout = String::from_utf8_lossy(&run_out.stdout);
+    assert!(
+        stdout.contains("\"output\":[\"5.0\",\"5.0\",\"[1, None, 7]\",\"True\"]"),
+        "unexpected output: {}",
+        stdout
+    );
+}
+
+#[test]
+fn test_struct_static_and_runtime_errors() {
+    let bad_field = run_source_captured("struct P:\n    x: int\np: P = P(1)\nprintf(p.y)")
+        .expect_err("unknown struct field read must fail typecheck");
+    assert!(bad_field
+        .to_string()
+        .contains("Struct 'P' has no field 'y'."));
+
+    let bad_assign_type =
+        run_source_captured("struct P:\n    x: int\np: P = P(1)\np.x = \"bad\"")
+            .expect_err("mismatched struct field assignment must fail typecheck");
+    assert!(bad_assign_type
+        .to_string()
+        .contains("Type mismatch for field 'x': expected 'int', got 'str'."));
+
+    let dup_field = run_source_captured("struct P:\n    x: int\n    x: str")
+        .expect_err("duplicate struct field must fail typecheck");
+    assert!(dup_field
+        .to_string()
+        .contains("Duplicate field 'x' in struct 'P'."));
+
+    let static_false_inv = run_source_captured("struct P:\n    x: int\n    requires False")
+        .expect_err("statically False struct invariant must fail typecheck");
+    assert!(static_false_inv
+        .to_string()
+        .contains("struct invariant is statically False."));
+
+    let unknown_type = run_source_captured("x: Bogus = 1")
+        .expect_err("unknown type name must fail typecheck");
+    assert!(unknown_type
+        .to_string()
+        .contains("Unsupported type 'Bogus'."));
+
+    let ctor_inv = run_source_captured(
+        "struct Pos:\n    x: int\n    requires x > 0\np: Pos = Pos(0)",
+    )
+    .expect_err("violated struct ctor invariant must fail at runtime");
+    assert_eq!(
+        ctor_inv.to_string(),
+        "Execution Error: PreconditionError: Pos() violated 'requires' contract #1."
+    );
+
+    let mut_inv = run_source_captured(
+        "struct Pos:\n    x: int\n    requires x > 0\np: Pos = Pos(5)\np.x = -2",
+    )
+    .expect_err("violated struct field mutation invariant must fail at runtime");
+    assert_eq!(
+        mut_inv.to_string(),
+        "Execution Error: PreconditionError: Pos() violated 'requires' contract #1."
+    );
+}

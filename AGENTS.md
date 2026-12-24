@@ -17,6 +17,7 @@ Mofo is a **statically typed**, **Python-inspired**, **indentation-scoped** inte
 - `list[T]` — homogeneous mutable list (`list[int]`, `list[str]`, `list[float]`, `list[bool]`, nested `list[list[int]]`)
 - `dict[K, V]` — insertion-ordered homogeneous mutable dictionary (`K` in `str | int | bool`, e.g., `dict[str, int]`, `dict[str, list[int]]`)
 - `Option[T]` — explicit nullable wrapper accepting `None` or `T` (`Option[int]`, `Option[str]`); `TypeCheckerService` rejects using `Option[T]` as `T` unless narrowed (`if x != None:`, early-exit guard `if x == None: return`, `requires x != None`) or unwrapped via `unwrapf`
+- `struct Name:` — top-level typed data record with fields (`field: T`), optional `requires` invariants checked at construction (`Name(...)`) and field mutation (`p.field = v`)
 
 > **Important:** Empty literals `[]` and `{}` require an explicit typed target (`xs: list[int] = []`, `d: dict[str, int] = {}`, or typed return/parameter); untyped `printf([])` or `printf({})` fails static type checking.
 
@@ -102,7 +103,7 @@ Contract rules:
 - Do **NOT** use bare `assert cond` — always write `assertf(cond)` or `assertf(cond, "msg")`.
 - Do **NOT** call methods like `items.append(x)` — use `appendf(items, x)`.
 - Do **NOT** use tabs for indentation — use 4 spaces per block.
-- Unsupported syntax: `class`, arbitrary method calls like `items.append(x)` (except imported module functions like `mod.fn()`), sets (`{1, 2}`), `tuple`, list comprehensions, `lambda`, f-strings (`f"{x}"`), `try`/`except`, default parameter values.
+- Unsupported syntax: `class`, arbitrary method calls like `items.append(x)` (except imported module functions like `mod.fn()` and `struct` field access `p.x`), sets (`{1, 2}`), `tuple`, list comprehensions, `lambda`, f-strings (`f"{x}"`), `try`/`except`, default parameter values.
 
 ---
 

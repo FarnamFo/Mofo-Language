@@ -4,7 +4,8 @@ Adds language support, syntax highlighting, and the Mofo dinosaur icon for `.mof
 
 ## Features
 
-- Syntax highlighting for `.mofo` (`str`, `int`, `type`, `printf`, `inputf`, `typef`, strings, integers, and variables)
+- Syntax highlighting for `.mofo` (`str`, `int`, `float`, `bool`, `type`, `list`, `dict`, `Option`, `struct`, contracts, and `*f` built-ins)
+- Inline compiler diagnostics on open and save via `mofo --json check` (configure `mofo.executablePath` and `mofo.checkOnSave` in Settings)
 - Language icon registration for `.mofo`
 - **Mofo File Icons** theme (`Preferences: File Icon Theme` -> **Mofo File Icons**) to display the Mofo logo next to `.mofo` files in the Explorer sidebar
 

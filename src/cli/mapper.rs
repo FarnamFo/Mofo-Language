@@ -45,6 +45,26 @@ fn map_statement(stmt: Spanned<ASTNode>) -> Instruction {
             op: op.map(map_binary_op),
             value: map_expression(value),
         },
+        ASTNode::FieldReassignment {
+            target,
+            field,
+            op,
+            value,
+        } => Instruction::FieldReassign {
+            target: map_expression(target),
+            field,
+            op: op.map(map_binary_op),
+            value: map_expression(value),
+        },
+        ASTNode::StructDef {
+            name,
+            fields,
+            invariants,
+        } => Instruction::StructDef {
+            name,
+            fields: fields.into_iter().map(map_param).collect(),
+            invariants: invariants.into_iter().map(map_expression).collect(),
+        },
         ASTNode::If {
             branches,
             else_body,
@@ -163,7 +183,10 @@ fn map_expression(expr: Spanned<Expression>) -> EvalExpr {
             name,
             args: args.into_iter().map(map_expression).collect(),
         },
-        Expression::MemberAccess { object, .. } => map_expression(*object),
+        Expression::MemberAccess { object, member } => EvalExpr::MemberAccess {
+            object: Box::new(map_expression(*object)),
+            member,
+        },
         Expression::MethodCall { object, .. } => map_expression(*object),
     }
 }

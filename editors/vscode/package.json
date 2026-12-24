@@ -6,6 +6,10 @@
   "publisher": "MohmdFo",
   "license": "MIT",
   "icon": "icons/mofo.png",
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:mofo"
+  ],
   "repository": {
     "type": "git",
     "url": "https://github.com/MohmdFo/Mofo-Language.git"
@@ -24,6 +28,21 @@
     "icon"
   ],
   "contributes": {
+    "configuration": {
+      "title": "Mofo Language",
+      "properties": {
+        "mofo.executablePath": {
+          "type": "string",
+          "default": "mofo",
+          "description": "Path to the mofo CLI binary used for live `mofo --json check` diagnostics."
+        },
+        "mofo.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run `mofo --json check` when `.mofo` files are opened or saved."
+        }
+      }
+    },
     "languages": [
       {
         "id": "mofo",

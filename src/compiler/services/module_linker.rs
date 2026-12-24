@@ -12,12 +12,14 @@ struct LoadedModule {
     id: usize,
     exports_fns: HashSet<String>,
     exports_vars: HashSet<String>,
+    exports_structs: HashSet<String>,
 }
 
 struct ModuleRewriter {
     modules: HashMap<String, LoadedModule>,
     fn_map: HashMap<String, String>,
     var_map: HashMap<String, String>,
+    struct_map: HashMap<String, String>,
     module_prefix: Option<String>,
 }
 
@@ -113,7 +115,8 @@ impl<'a> ModuleLinker<'a> {
         let module_id = self.next_module_id;
         self.next_module_id += 1;
 
-        let (exports_fns, exports_vars) = collect_top_level_exports(&program.statements);
+        let (exports_fns, exports_vars, exports_structs) =
+            collect_top_level_exports(&program.statements);
         let rewritten = self.process_unit(Some(&canonical), program, Some(module_id))?;
         self.visiting.pop();
 
@@ -122,6 +125,7 @@ impl<'a> ModuleLinker<'a> {
             id: module_id,
             exports_fns,
             exports_vars,
+            exports_structs,
         };
         self.loaded.insert(canonical, info.clone());
         Ok(info)
@@ -136,14 +140,18 @@ impl<'a> ModuleLinker<'a> {
         let mut imported_modules: HashMap<String, LoadedModule> = HashMap::new();
         let mut fn_map: HashMap<String, String> = HashMap::new();
         let mut var_map: HashMap<String, String> = HashMap::new();
+        let mut struct_map: HashMap<String, String> = HashMap::new();
 
         if let Some(id) = module_id {
-            let (own_fns, own_vars) = collect_top_level_exports(&program.statements);
+            let (own_fns, own_vars, own_structs) = collect_top_level_exports(&program.statements);
             for fn_name in own_fns {
                 fn_map.insert(fn_name.clone(), mangle(id, &fn_name));
             }
             for var_name in own_vars {
                 var_map.insert(var_name.clone(), mangle(id, &var_name));
+            }
+            for s_name in own_structs {
+                struct_map.insert(s_name.clone(), mangle(id, &s_name));
             }
         }
 
@@ -173,6 +181,10 @@ impl<'a> ModuleLinker<'a> {
                                 fn_map.insert(local_name, mangle(loaded.id, orig_name));
                             } else if loaded.exports_vars.contains(orig_name) {
                                 var_map.insert(local_name, mangle(loaded.id, orig_name));
+                            } else if loaded.exports_structs.contains(orig_name) {
+                                let mangled = mangle(loaded.id, orig_name);
+                                struct_map.insert(local_name.clone(), mangled.clone());
+                                fn_map.insert(local_name, mangled);
                             } else {
                                 return Err(CompileError::type_error(
                                     format!(
@@ -195,6 +207,7 @@ impl<'a> ModuleLinker<'a> {
             modules: imported_modules,
             fn_map,
             var_map,
+            struct_map,
             module_prefix: module_id.map(|id| format!("__m{}__", id)),
         };
         rewriter.rewrite_top_level(remaining_stmts)
@@ -272,7 +285,7 @@ impl ModuleRewriter {
                 };
                 ASTNode::Assignment {
                     name: renamed,
-                    var_type,
+                    var_type: rewrite_type_str(&var_type, &self.struct_map),
                     value: rewritten_val,
                 }
             }
@@ -295,6 +308,50 @@ impl ModuleRewriter {
                 op,
                 value: self.rewrite_expr(value, shadowed)?,
             },
+            ASTNode::FieldReassignment {
+                target,
+                field,
+                op,
+                value,
+            } => ASTNode::FieldReassignment {
+                target: self.rewrite_expr(target, shadowed)?,
+                field,
+                op,
+                value: self.rewrite_expr(value, shadowed)?,
+            },
+            ASTNode::StructDef {
+                name,
+                fields,
+                invariants,
+            } => {
+                if !is_top_level {
+                    return Err(CompileError::type_error(
+                        "struct definitions are only allowed at module top level.",
+                        span,
+                    ));
+                }
+                let mut field_shadow: HashSet<String> = HashSet::new();
+                let mut new_fields = Vec::with_capacity(fields.len());
+                for mut f in fields {
+                    field_shadow.insert(f.name.clone());
+                    f.var_type = rewrite_type_str(&f.var_type, &self.struct_map);
+                    new_fields.push(f);
+                }
+                let mut new_invariants = Vec::with_capacity(invariants.len());
+                for inv in invariants {
+                    new_invariants.push(self.rewrite_expr(inv, &field_shadow)?);
+                }
+                let renamed = if let Some(prefix) = &self.module_prefix {
+                    format!("{}{}", prefix, name)
+                } else {
+                    name
+                };
+                ASTNode::StructDef {
+                    name: renamed,
+                    fields: new_fields,
+                    invariants: new_invariants,
+                }
+            }
             ASTNode::If {
                 branches,
                 else_body,
@@ -380,10 +437,16 @@ impl ModuleRewriter {
                 } else {
                     name
                 };
+                let mut rewritten_params = Vec::with_capacity(params.len());
+                for mut p in params {
+                    p.var_type = rewrite_type_str(&p.var_type, &self.struct_map);
+                    rewritten_params.push(p);
+                }
+                let rewritten_ret = return_type.map(|rt| rewrite_type_str(&rt, &self.struct_map));
                 ASTNode::FunctionDef {
                     name: renamed,
-                    params,
-                    return_type,
+                    params: rewritten_params,
+                    return_type: rewritten_ret,
                     contracts: FunctionContracts {
                         requires: new_req,
                         ensures: new_ens,
@@ -549,7 +612,9 @@ impl ModuleRewriter {
                 if let Expression::Variable(alias) = &object.node {
                     if !shadowed.contains(alias) {
                         if let Some(module) = self.modules.get(alias) {
-                            if module.exports_fns.contains(&method) {
+                            if module.exports_fns.contains(&method)
+                                || module.exports_structs.contains(&method)
+                            {
                                 return Ok(Spanned::new(
                                     Expression::FunctionCall {
                                         name: mangle(module.id, &method),
@@ -584,9 +649,12 @@ fn mangle(module_id: usize, name: &str) -> String {
     format!("__m{}__{}", module_id, name)
 }
 
-fn collect_top_level_exports(statements: &[Spanned<ASTNode>]) -> (HashSet<String>, HashSet<String>) {
+fn collect_top_level_exports(
+    statements: &[Spanned<ASTNode>],
+) -> (HashSet<String>, HashSet<String>, HashSet<String>) {
     let mut fns = HashSet::new();
     let mut vars = HashSet::new();
+    let mut structs = HashSet::new();
     for stmt in statements {
         match &stmt.node {
             ASTNode::FunctionDef { name, .. } => {
@@ -595,10 +663,51 @@ fn collect_top_level_exports(statements: &[Spanned<ASTNode>]) -> (HashSet<String
             ASTNode::Assignment { name, .. } => {
                 vars.insert(name.clone());
             }
+            ASTNode::StructDef { name, .. } => {
+                structs.insert(name.clone());
+            }
             _ => {}
         }
     }
-    (fns, vars)
+    (fns, vars, structs)
+}
+
+fn rewrite_type_str(raw: &str, struct_map: &HashMap<String, String>) -> String {
+    let trimmed = raw.trim();
+    if let Some(mapped) = struct_map.get(trimmed) {
+        return mapped.clone();
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("list[")
+        .and_then(|r| r.strip_suffix(']'))
+    {
+        return format!("list[{}]", rewrite_type_str(rest, struct_map));
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("Option[")
+        .and_then(|r| r.strip_suffix(']'))
+    {
+        return format!("Option[{}]", rewrite_type_str(rest, struct_map));
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("dict[")
+        .and_then(|r| r.strip_suffix(']'))
+    {
+        let mut depth = 0usize;
+        for (idx, ch) in rest.char_indices() {
+            match ch {
+                '[' => depth += 1,
+                ']' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    let k = rewrite_type_str(&rest[..idx], struct_map);
+                    let v = rewrite_type_str(&rest[idx + 1..], struct_map);
+                    return format!("dict[{}, {}]", k, v);
+                }
+                _ => {}
+            }
+        }
+    }
+    trimmed.to_string()
 }
 
 fn collect_local_assignments(statements: &[Spanned<ASTNode>], out: &mut HashSet<String>) {

@@ -1,12 +1,13 @@
 # mofo@0.5.0 | AI-SPEC (indent=4sp;NO tabs;comments=#)
 
 ## TYPES
-T := str | int(i64) | float(f64) | bool(True|False) | type | list[T] | dict[K,V] | Option[T]
-K := str|int|bool; empty `[]`/`{}` require typed target; `None` matches Option[T]; list/dict=mut_ref; str=immut
+T := str | int(i64) | float(f64) | bool(True|False) | type | list[T] | dict[K,V] | Option[T] | StructName
+K := str|int|bool; empty `[]`/`{}` require typed target; `None` matches Option[T]; list/dict/struct=mut_ref; str=immut
 
 ## GRAMMAR
 Decl    := id ":" T "=" Expr                      # :T MANDATORY on init
-Assign  := (id | Expr"["Expr"]") ("="|"+="|"-="|"*="|"/="| "//="|"%="|"**=") Expr
+Assign  := (id | Expr"["Expr"]" | Expr"."id) ("="|"+="|"-="|"*="|"/="| "//="|"%="|"**=") Expr
+Struct  := "struct" id ":" NL IND (id ":" T | "requires" BoolExpr)+ DED  # ctor Name(f1,...); invariants on ctor & mut
 If      := "if" Expr ":" NL Block ("elif" Expr ":" NL Block)* ("else:" NL Block)?
 While   := "while" Expr ":" NL Block
 ForRng  := "for" id "in" "rangef(" Expr ("," Expr ("," Expr)?)? "):" NL Block
@@ -17,7 +18,7 @@ Cnt     := ("requires" | "ensures") BoolExpr      # top of def; `result`:ret_T i
 Ret     := "return" Expr?                         # all paths in ->T fn must return
 ModPath := id ("." id)*                                # resolves <ModPath>.mofo rel to importer
 Import  := "import" ModPath ["as" id] | "from" ModPath "import" id["as"id]("," id["as"id])*  # top-level only
-Stmt    := Import|Decl|Assign|If|While|ForRng|ForEach|LoopCtl|Fn|Ret|Expr
+Stmt    := Import|Struct|Decl|Assign|If|While|ForRng|ForEach|LoopCtl|Fn|Ret|Expr
          | "printf(" Expr ")" | "appendf(" list[T] "," T ")" | "assertf(" BoolExpr ("," str)? ")"
 
 ## OPS & SEMANTICS

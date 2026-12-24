@@ -14,6 +14,7 @@
 - [Typed Lists](language/lists.md)
 - [Typed Dictionaries](language/dicts.md)
 - [Safe Nullability (`Option[T]`)](language/options.md)
+- [Typed Struct Records (`struct`)](language/structs.md)
 - [Design-by-Contract & Assertions](language/contracts.md)
 - [Multi-File Modules (`import`)](language/modules.md)
 - [Built-in Functions Reference](language/builtins.md)

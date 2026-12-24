@@ -138,6 +138,7 @@ impl<'a> ParseCursor<'a> {
                     | Token::KeywordWhile
                     | Token::KeywordFor
                     | Token::KeywordDef
+                    | Token::KeywordStruct
                     | Token::KeywordReturn
                     | Token::KeywordBreak
                     | Token::KeywordContinue
@@ -198,6 +199,7 @@ impl<'a> ParseCursor<'a> {
             Some(Token::KeywordWhile) => self.parse_while_statement()?,
             Some(Token::KeywordFor) => self.parse_for_statement()?,
             Some(Token::KeywordDef) => self.parse_function_def()?,
+            Some(Token::KeywordStruct) => self.parse_struct_def()?,
             Some(Token::KeywordReturn) => self.parse_return_statement()?,
             Some(Token::KeywordBreak) => {
                 if self.loop_depth == 0 {
@@ -248,29 +250,32 @@ impl<'a> ParseCursor<'a> {
             Some(Token::Identifier(_))
                 if matches!(
                     self.peek_token(1),
-                    Some(Token::ParenOpen | Token::Dot)
+                    Some(Token::ParenOpen | Token::BracketOpen | Token::Dot)
                 ) =>
             {
                 let expr = self.parse_expression()?;
-                self.consume_statement_end()?;
-                ASTNode::ExpressionStatement(Box::new(expr))
-            }
-            Some(Token::Identifier(_)) if self.peek_token(1) == Some(&Token::BracketOpen) => {
-                let expr = self.parse_expression()?;
                 if let Some(assign_op) = self.consume_reassignment_op() {
-                    let Expression::Index { target, index } = expr.node else {
-                        return Err(CompileError::parse(
-                            "Invalid assignment target.",
-                            expr.span,
-                        ));
-                    };
                     let value = self.parse_expression()?;
                     self.consume_statement_end()?;
-                    ASTNode::IndexReassignment {
-                        target: *target,
-                        index: *index,
-                        op: assign_op,
-                        value,
+                    match expr.node {
+                        Expression::Index { target, index } => ASTNode::IndexReassignment {
+                            target: *target,
+                            index: *index,
+                            op: assign_op,
+                            value,
+                        },
+                        Expression::MemberAccess { object, member } => ASTNode::FieldReassignment {
+                            target: *object,
+                            field: member,
+                            op: assign_op,
+                            value,
+                        },
+                        _ => {
+                            return Err(CompileError::parse(
+                                "Invalid assignment target.",
+                                expr.span,
+                            ));
+                        }
                     }
                 } else {
                     self.consume_statement_end()?;
@@ -396,6 +401,73 @@ impl<'a> ParseCursor<'a> {
                 body: body_res?,
             })
         }
+    }
+
+    fn parse_struct_def(&mut self) -> Result<ASTNode, CompileError> {
+        self.consume(); // 'struct'
+        let Some(Token::Identifier(name)) = self.current_token() else {
+            return Err(self.error("Expected struct name after 'struct'."));
+        };
+        let struct_name = name.clone();
+        self.consume();
+
+        self.expect(&Token::Colon, "Expected ':' after struct name.")?;
+        self.expect(&Token::Newline, "Expected newline after ':'.")?;
+        self.skip_newlines();
+        self.expect(&Token::Indent, "Expected an indented block inside struct.")?;
+
+        let mut fields = Vec::new();
+        let mut invariants = Vec::new();
+
+        while let Some(token) = self.current_token() {
+            match token {
+                Token::Newline => {
+                    self.consume();
+                }
+                Token::Dedent | Token::Eof => break,
+                Token::KeywordRequires => {
+                    self.consume();
+                    let expr = self.parse_expression()?;
+                    self.consume_statement_end()?;
+                    invariants.push(expr);
+                }
+                Token::Identifier(field_name) => {
+                    let f_name = field_name.clone();
+                    self.consume();
+                    self.expect(
+                        &Token::Colon,
+                        &format!("Expected ':' after struct field '{}'.", f_name),
+                    )?;
+                    let var_type = self.parse_type_annotation("Expected a type after ':'.")?;
+                    self.consume_statement_end()?;
+                    fields.push(Parameter {
+                        name: f_name,
+                        var_type,
+                    });
+                }
+                _ => {
+                    return Err(self.error(
+                        "Expected field declaration ('name: type') or 'requires' invariant inside struct.",
+                    ));
+                }
+            }
+        }
+
+        if self.current_token() == Some(&Token::Dedent) {
+            self.consume();
+        }
+        if fields.is_empty() {
+            return Err(self.error(format!(
+                "Struct '{}' must declare at least one field.",
+                struct_name
+            )));
+        }
+
+        Ok(ASTNode::StructDef {
+            name: struct_name,
+            fields,
+            invariants,
+        })
     }
 
     fn parse_function_def(&mut self) -> Result<ASTNode, CompileError> {
@@ -716,6 +788,11 @@ impl<'a> ParseCursor<'a> {
                     self.parse_type_annotation("Expected inner type inside 'Option[...]'.")?;
                 self.expect(&Token::BracketClose, "Expected ']' after Option inner type.")?;
                 Ok(format!("Option[{}]", inner))
+            }
+            Some(Token::Identifier(id)) => {
+                let ty = id.clone();
+                self.consume();
+                Ok(ty)
             }
             _ => Err(self.error(missing_msg)),
         }

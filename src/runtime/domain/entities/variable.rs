@@ -108,6 +108,33 @@ impl PartialEq for ListData {
     }
 }
 
+/// Shared mutable struct instance payload preserving field order.
+#[derive(Debug, Clone)]
+pub struct StructData {
+    pub struct_name: String,
+    pub fields: Arc<Mutex<Vec<(String, Value)>>>,
+}
+
+impl StructData {
+    pub fn new(struct_name: String, fields: Vec<(String, Value)>) -> Self {
+        Self {
+            struct_name,
+            fields: Arc::new(Mutex::new(fields)),
+        }
+    }
+}
+
+impl PartialEq for StructData {
+    fn eq(&self, other: &Self) -> bool {
+        if self.struct_name != other.struct_name {
+            return false;
+        }
+        let lhs = self.fields.lock().expect("struct lock poisoned");
+        let rhs = other.fields.lock().expect("struct lock poisoned");
+        *lhs == *rhs
+    }
+}
+
 /// Runtime value stored in variables and produced by expressions.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -119,6 +146,7 @@ pub enum Value {
     None,
     List(ListData),
     Dict(DictData),
+    Struct(StructData),
 }
 
 impl Value {
@@ -161,6 +189,7 @@ impl Value {
                     DataType::Dict(Box::new(k), Box::new(v))
                 }
             }
+            Self::Struct(s) => DataType::Struct(s.struct_name.clone()),
         }
     }
 
@@ -171,7 +200,7 @@ impl Value {
             Self::Int(n) => *n != 0,
             Self::Float(n) => *n != 0.0,
             Self::Str(s) => !s.is_empty(),
-            Self::Type(_) => true,
+            Self::Type(_) | Self::Struct(_) => true,
             Self::None => false,
             Self::List(list) => !list.items.lock().expect("list lock poisoned").is_empty(),
             Self::Dict(dict) => !dict.inner.lock().expect("dict lock poisoned").order.is_empty(),
@@ -315,6 +344,18 @@ impl fmt::Display for Value {
                     fmt_repr(v, f)?;
                 }
                 f.write_str("}")
+            }
+            Self::Struct(s) => {
+                let guard = s.fields.lock().expect("struct lock poisoned");
+                write!(f, "{}(", s.struct_name)?;
+                for (i, (name, val)) in guard.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{}=", name)?;
+                    fmt_repr(val, f)?;
+                }
+                f.write_str(")")
             }
         }
     }
