@@ -49,7 +49,9 @@ items[-1] += 10
 - Loop controls: `break`, `continue`, `pass`
 - Comments: `# inline or full-line`
 
-### Functions & Design-by-Contract (`def`, `requires`, `ensures`, `assertf`)
+### Modules (`import` / `from ... import ...`)
+- Top-level relative module imports are supported: `import utils`, `import lib.math as m`, `from lib.math import add as plus`.
+- Module functions/globals are accessed with `m.add(...)` / `m.CONST` or imported directly; circular imports and non-top-level imports fail static checks.
 Functions require typed parameters and use `-> <type>` when returning a value (omit `-> ...` for void procedures):
 ```mofo
 def clamp(value: int, low: int, high: int) -> int:
@@ -100,7 +102,7 @@ Contract rules:
 - Do **NOT** use bare `assert cond` — always write `assertf(cond)` or `assertf(cond, "msg")`.
 - Do **NOT** call methods like `items.append(x)` — use `appendf(items, x)`.
 - Do **NOT** use tabs for indentation — use 4 spaces per block.
-- Unsupported syntax: `import`, `class`, sets (`{1, 2}`), `tuple`, list comprehensions, `lambda`, f-strings (`f"{x}"`), `try`/`except`, default parameter values.
+- Unsupported syntax: `class`, arbitrary method calls like `items.append(x)` (except imported module functions like `mod.fn()`), sets (`{1, 2}`), `tuple`, list comprehensions, `lambda`, f-strings (`f"{x}"`), `try`/`except`, default parameter values.
 
 ---
 

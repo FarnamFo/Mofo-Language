@@ -559,6 +559,10 @@ impl TypeEnv {
                     )),
                 }
             }
+            ASTNode::Import { .. } => Err(CompileError::type_error(
+                "import statements are only allowed at module top level.",
+                stmt.span,
+            )),
             ASTNode::Break | ASTNode::Continue | ASTNode::Pass => Ok(()),
         }
     }
@@ -785,6 +789,26 @@ impl TypeEnv {
                 }
 
                 Ok(sig.return_type.map(ExprType::Exact))
+            }
+            Expression::MemberAccess { object, member } => {
+                self.require_value(object, None)?;
+                Err(CompileError::type_error(
+                    format!(
+                        "Unsupported attribute access '.{}' (use '*f' built-ins or an imported module).",
+                        member
+                    ),
+                    expr.span,
+                ))
+            }
+            Expression::MethodCall { object, method, .. } => {
+                self.require_value(object, None)?;
+                Err(CompileError::type_error(
+                    format!(
+                        "Unsupported method call '.{}()' (use '*f' built-ins or an imported module).",
+                        method
+                    ),
+                    expr.span,
+                ))
             }
         }
     }

@@ -386,6 +386,10 @@ impl<'a> LexCursor<'a> {
                 '.' if self.peek_nth_char(1).is_some_and(|c| c.is_ascii_digit()) => {
                     return self.read_number(span);
                 }
+                '.' => {
+                    self.advance(ch);
+                    Token::Dot
+                }
                 '0'..='9' => return self.read_number(span),
                 'a'..='z' | 'A'..='Z' | '_' => return Ok(self.read_identifier_or_keyword(span)),
                 other => {
@@ -523,6 +527,9 @@ impl<'a> LexCursor<'a> {
             "requires" => Token::KeywordRequires,
             "ensures" => Token::KeywordEnsures,
             "assertf" => Token::KeywordAssertf,
+            "import" => Token::KeywordImport,
+            "from" => Token::KeywordFrom,
+            "as" => Token::KeywordAs,
             "True" => Token::BoolLiteral(true),
             "False" => Token::BoolLiteral(false),
             "None" => Token::NoneLiteral,

@@ -194,6 +194,11 @@ pub enum ASTNode {
         condition: Spanned<Expression>,
         message: Option<Spanned<Expression>>,
     },
+    Import {
+        module_path: Vec<String>,
+        alias: Option<String>,
+        names: Option<Vec<(String, Option<String>)>>,
+    },
     Return(Option<Spanned<Expression>>),
     Break,
     Continue,
@@ -240,6 +245,15 @@ pub enum Expression {
     },
     FunctionCall {
         name: String,
+        args: Vec<Spanned<Expression>>,
+    },
+    MemberAccess {
+        object: Box<Spanned<Expression>>,
+        member: String,
+    },
+    MethodCall {
+        object: Box<Spanned<Expression>>,
+        method: String,
         args: Vec<Spanned<Expression>>,
     },
 }

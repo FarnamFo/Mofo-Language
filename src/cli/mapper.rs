@@ -99,6 +99,7 @@ fn map_statement(stmt: Spanned<ASTNode>) -> Instruction {
             condition: map_expression(condition),
             message: message.map(map_expression),
         },
+        ASTNode::Import { .. } => Instruction::Pass,
         ASTNode::Return(expr) => Instruction::Return(expr.map(map_expression)),
         ASTNode::Break => Instruction::Break,
         ASTNode::Continue => Instruction::Continue,
@@ -162,6 +163,8 @@ fn map_expression(expr: Spanned<Expression>) -> EvalExpr {
             name,
             args: args.into_iter().map(map_expression).collect(),
         },
+        Expression::MemberAccess { object, .. } => map_expression(*object),
+        Expression::MethodCall { object, .. } => map_expression(*object),
     }
 }
 

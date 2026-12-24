@@ -24,4 +24,4 @@ mofo --json path/to/file.mofo
 ```
 
 - If `"ok": false`, read `"stage"`, `"error_type"`, `"line"`, `"column"`, and `"message"`, fix the exact line/type/contract issue, and re-run.
-- Never assume Python standard library modules (`import`), classes, sets/tuples, comprehensions, lambdas, or f-strings exist; Mofo intentionally keeps its grammar small, typed, and contract-checked.
+- Never assume Python standard library modules (`import sys`), classes, sets/tuples, comprehensions, lambdas, or f-strings exist; Mofo `import` resolves relative `.mofo` files only, keeping the core grammar small, typed, and contract-checked.

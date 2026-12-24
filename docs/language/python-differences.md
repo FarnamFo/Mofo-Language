@@ -11,7 +11,8 @@ Mofo uses Python-like syntax and semantics for indentation, arithmetic, truthine
 | Math & bounds | `abs`, `pow`, `min`, `max`, `len`, `range` | `absf`, `powf`, `minf`, `maxf`, `lenf`, `rangef` |
 | List & string ops | `xs.append`, `pop`, `sort`, `split`, `join`, `strip` | `appendf`, `popf`, `sortf`, `splitf`, `joinf`, `trimf` |
 | Membership | `x in xs`, `x not in xs` | `x in xs`, `x not in xs` |
-| Dictionaries | `{"a": 1}`, `d.keys()`, `d.values()` | `d: dict[str, int] = {"a": 1}`, `keysf(d)`, `valuesf(d)` |
+| Optionals | Not built in | `Option[T]`, `None`, `getf`, `unwrapf`, `if x != None:` |
+| Modules | `import m`, `from m import f as g` | `import m`, `from m import f as g` (top-level relative `.mofo`) |
 | Slicing | `xs[a:b]`, `xs[::-1]` | `xs[a:b]`, `xs[::-1]` |
 | Assertions | `assert cond, msg` | `assertf(cond, msg)` (parentheses required) |
 | Function contracts | Not built in | `requires <bool>` / `ensures <bool>` |
@@ -20,8 +21,7 @@ Mofo uses Python-like syntax and semantics for indentation, arithmetic, truthine
 ## Intentionally Unsupported Python Syntax
 
 The following Python constructs are **not** part of Mofo:
-- `import` / `from ... import`
-- `class` definitions or method calls (`obj.method()`)
+- `class` definitions or arbitrary object method calls (`obj.method()`; use `*f` built-ins or `import mod`)
 - Sets (`{1, 2}`) and tuples (`(a, b)`)
 - List comprehensions (`[x for x in xs]`)
 - `lambda` expressions, generators (`yield`), and decorators (`@`)

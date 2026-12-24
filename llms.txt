@@ -15,7 +15,9 @@ LoopCtl := "break" | "continue" | "pass"
 Fn      := "def" id "(" [id":"T ("," id":"T)*] ")" ["->" T] ":" NL Cnt* Stmt+
 Cnt     := ("requires" | "ensures") BoolExpr      # top of def; `result`:ret_T in ensures iff ->T
 Ret     := "return" Expr?                         # all paths in ->T fn must return
-Stmt    := Decl|Assign|If|While|ForRng|ForEach|LoopCtl|Fn|Ret|Expr
+ModPath := id ("." id)*                                # resolves <ModPath>.mofo rel to importer
+Import  := "import" ModPath ["as" id] | "from" ModPath "import" id["as"id]("," id["as"id])*  # top-level only
+Stmt    := Import|Decl|Assign|If|While|ForRng|ForEach|LoopCtl|Fn|Ret|Expr
          | "printf(" Expr ")" | "appendf(" list[T] "," T ")" | "assertf(" BoolExpr ("," str)? ")"
 
 ## OPS & SEMANTICS
@@ -36,7 +38,7 @@ keysf(d:dict[K,V])->list[K] | valuesf(d:dict[K,V])->list[V] | getf(d:dict[K,V],k
 
 ## BANNED PYTHONISMS (WILL FAIL)
 x=1(no type), print/input/type/int/float/str/bool/abs/pow/min/max/len/range/split/join/strip/pop/sort/keys/values,
-xs.append(), bare `assert x`, import, class, set/tuple,
+xs.append(), bare `assert x`, class, set/tuple,
 comprehensions, lambda, f"...", try/except, default params, \t indentation
 
 ## CLI & JSON VERIFICATION

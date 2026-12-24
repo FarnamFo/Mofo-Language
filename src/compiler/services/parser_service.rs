@@ -130,6 +130,8 @@ impl<'a> ParseCursor<'a> {
                     | Token::KeywordAssertf
                     | Token::KeywordRequires
                     | Token::KeywordEnsures
+                    | Token::KeywordImport
+                    | Token::KeywordFrom
                     | Token::KeywordIf
                     | Token::KeywordElif
                     | Token::KeywordElse
@@ -228,12 +230,27 @@ impl<'a> ParseCursor<'a> {
                 self.consume_statement_end()?;
                 stmt
             }
+            Some(Token::KeywordImport) => {
+                let stmt = self.parse_import_statement()?;
+                self.consume_statement_end()?;
+                stmt
+            }
+            Some(Token::KeywordFrom) => {
+                let stmt = self.parse_from_import_statement()?;
+                self.consume_statement_end()?;
+                stmt
+            }
             Some(Token::KeywordRequires | Token::KeywordEnsures) => {
                 return Err(self.error(
                     "'requires'/'ensures' contracts are only allowed at the top of a function body.",
                 ));
             }
-            Some(Token::Identifier(_)) if self.peek_token(1) == Some(&Token::ParenOpen) => {
+            Some(Token::Identifier(_))
+                if matches!(
+                    self.peek_token(1),
+                    Some(Token::ParenOpen | Token::Dot)
+                ) =>
+            {
                 let expr = self.parse_expression()?;
                 self.consume_statement_end()?;
                 ASTNode::ExpressionStatement(Box::new(expr))
@@ -525,6 +542,95 @@ impl<'a> ParseCursor<'a> {
 
         self.consume_statement_end()?;
         Ok(ASTNode::Return(expr))
+    }
+
+    fn parse_module_path(&mut self) -> Result<Vec<String>, CompileError> {
+        let mut parts = Vec::new();
+        let mut leading_dots = 0usize;
+        while self.current_token() == Some(&Token::Dot) {
+            self.consume();
+            leading_dots += 1;
+        }
+        if leading_dots > 1 {
+            for _ in 0..(leading_dots - 1) {
+                parts.push("..".to_string());
+            }
+        }
+
+        let Some(Token::Identifier(first)) = self.current_token() else {
+            return Err(self.error("Expected module name."));
+        };
+        parts.push(first.clone());
+        self.consume();
+
+        while self.current_token() == Some(&Token::Dot) {
+            self.consume();
+            let Some(Token::Identifier(part)) = self.current_token() else {
+                return Err(self.error("Expected identifier after '.' in module path."));
+            };
+            parts.push(part.clone());
+            self.consume();
+        }
+        Ok(parts)
+    }
+
+    fn parse_import_statement(&mut self) -> Result<ASTNode, CompileError> {
+        self.consume(); // 'import'
+        let module_path = self.parse_module_path()?;
+        let alias = if self.current_token() == Some(&Token::KeywordAs) {
+            self.consume();
+            let Some(Token::Identifier(name)) = self.current_token() else {
+                return Err(self.error("Expected alias name after 'as'."));
+            };
+            let alias_name = name.clone();
+            self.consume();
+            Some(alias_name)
+        } else {
+            None
+        };
+        Ok(ASTNode::Import {
+            module_path,
+            alias,
+            names: None,
+        })
+    }
+
+    fn parse_from_import_statement(&mut self) -> Result<ASTNode, CompileError> {
+        self.consume(); // 'from'
+        let module_path = self.parse_module_path()?;
+        self.expect(&Token::KeywordImport, "Expected 'import' after module path.")?;
+
+        let mut names = Vec::new();
+        loop {
+            let Some(Token::Identifier(name)) = self.current_token() else {
+                return Err(self.error("Expected symbol name to import."));
+            };
+            let sym_name = name.clone();
+            self.consume();
+            let sym_alias = if self.current_token() == Some(&Token::KeywordAs) {
+                self.consume();
+                let Some(Token::Identifier(alias_id)) = self.current_token() else {
+                    return Err(self.error("Expected alias name after 'as'."));
+                };
+                let alias_str = alias_id.clone();
+                self.consume();
+                Some(alias_str)
+            } else {
+                None
+            };
+            names.push((sym_name, sym_alias));
+            if self.current_token() == Some(&Token::Comma) {
+                self.consume();
+            } else {
+                break;
+            }
+        }
+
+        Ok(ASTNode::Import {
+            module_path,
+            alias: None,
+            names: Some(names),
+        })
     }
 
     fn parse_print_statement(&mut self) -> Result<ASTNode, CompileError> {
@@ -859,10 +965,45 @@ impl<'a> ParseCursor<'a> {
     fn parse_postfix(&mut self) -> Result<Spanned<Expression>, CompileError> {
         let mut expr = self.parse_primary()?;
 
-        while self.current_token() == Some(&Token::BracketOpen) {
+        loop {
             let span = expr.span;
-            self.consume(); // '['
-            expr = self.parse_subscript(expr, span)?;
+            if self.current_token() == Some(&Token::BracketOpen) {
+                self.consume(); // '['
+                expr = self.parse_subscript(expr, span)?;
+            } else if self.current_token() == Some(&Token::Dot) {
+                self.consume(); // '.'
+                let Some(Token::Identifier(member)) = self.current_token() else {
+                    return Err(self.error("Expected attribute or function name after '.'."));
+                };
+                let member_name = member.clone();
+                self.consume();
+                if self.current_token() == Some(&Token::ParenOpen) {
+                    self.consume(); // '('
+                    let args = self.parse_argument_list()?;
+                    self.expect(
+                        &Token::ParenClose,
+                        &format!("Expected ')' after .{}() arguments.", member_name),
+                    )?;
+                    expr = Spanned::new(
+                        Expression::MethodCall {
+                            object: Box::new(expr),
+                            method: member_name,
+                            args,
+                        },
+                        span,
+                    );
+                } else {
+                    expr = Spanned::new(
+                        Expression::MemberAccess {
+                            object: Box::new(expr),
+                            member: member_name,
+                        },
+                        span,
+                    );
+                }
+            } else {
+                break;
+            }
         }
 
         Ok(expr)

@@ -47,7 +47,7 @@
         },
         {
           "name": "keyword.control.mofo",
-          "match": "\\b(if|elif|else|while|for|in|break|continue|pass|def|return)\\b"
+          "match": "\\b(if|elif|else|while|for|in|break|continue|pass|def|return|import|from|as)\\b"
         },
         {
           "name": "keyword.operator.logical.mofo",

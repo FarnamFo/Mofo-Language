@@ -2021,3 +2021,152 @@ fn test_option_static_and_runtime_errors() {
         "Execution Error: PreconditionError: need() violated 'requires' contract #1."
     );
 }
+
+#[test]
+fn test_multi_file_modules_imports_diamond_dedup_and_cli_test() {
+    let dir = TempTestDir::new("modules_suite");
+    dir.write(
+        "shared/base.mofo",
+        "printf(\"base_init\")\nOFFSET: int = 100\ndef helper(x: int) -> int:\n    return x + OFFSET\n",
+    );
+    dir.write(
+        "lib/left.mofo",
+        "from ..shared.base import helper as base_helper\ndef helper(x: int) -> int:\n    return x * 2\ndef compute_left(x: int) -> int:\n    return base_helper(helper(x))\n",
+    );
+    dir.write(
+        "lib/right.mofo",
+        "import ..shared.base as b\nSCALE: int = 3\ndef compute_right(x: int) -> int:\n    return b.helper(x * SCALE)\n",
+    );
+    let main_file = dir.write(
+        "main.mofo",
+        "import lib.left as left\nfrom lib.right import compute_right, SCALE\n\ndef helper(x: int) -> int:\n    return x + 1\n\nprintf(left.compute_left(5))\nprintf(compute_right(4))\nprintf(SCALE)\nprintf(helper(9))\n",
+    );
+    dir.write(
+        "calc_test.mofo",
+        "from lib.left import compute_left\nfrom shared.base import OFFSET\n\ndef test_imports_work():\n    assertf(compute_left(5) == 110)\n    assertf(OFFSET == 100)\n",
+    );
+
+    let bin = env!("CARGO_BIN_EXE_mofo");
+    let run_out = Command::new(bin)
+        .arg("--json")
+        .arg(&main_file)
+        .output()
+        .expect("run multi-file main.mofo");
+    assert!(run_out.status.success(), "run failed: {:?}", run_out);
+    let stdout = String::from_utf8_lossy(&run_out.stdout);
+    // Diamond import `shared/base.mofo` must initialize only once!
+    assert!(
+        stdout.contains("\"output\":[\"base_init\",\"110\",\"112\",\"3\",\"10\"]"),
+        "unexpected output: {}",
+        stdout
+    );
+
+    let test_out = Command::new(bin)
+        .arg("--json")
+        .arg("test")
+        .arg(&dir.path)
+        .output()
+        .expect("run mofo test on multi-file project");
+    assert!(test_out.status.success(), "test failed: {:?}", test_out);
+    let test_stdout = String::from_utf8_lossy(&test_out.stdout);
+    assert!(test_stdout.contains("\"ok\":true"));
+    assert!(test_stdout.contains("\"summary\":{\"total\":1,\"passed\":1,\"failed\":0}"));
+}
+
+#[test]
+fn test_module_import_error_cases() {
+    let mut files = HashMap::new();
+    files.insert("a.mofo".to_string(), "import b\n".to_string());
+    files.insert("b.mofo".to_string(), "import a\n".to_string());
+    files.insert(
+        "utils.mofo".to_string(),
+        "CONST: int = 7\ndef add(a: int, b: int) -> int:\n    return a + b\n".to_string(),
+    );
+    files.insert(
+        "bad_symbol.mofo".to_string(),
+        "from utils import missing\n".to_string(),
+    );
+    files.insert(
+        "bad_attr.mofo".to_string(),
+        "import utils\nprintf(utils.missing)\n".to_string(),
+    );
+    files.insert(
+        "bad_call.mofo".to_string(),
+        "import utils\nprintf(utils.nope(1))\n".to_string(),
+    );
+    files.insert(
+        "uncalled_mod_fn.mofo".to_string(),
+        "import utils\nprintf(utils.add)\n".to_string(),
+    );
+    files.insert(
+        "missing_mod.mofo".to_string(),
+        "import nowhere\n".to_string(),
+    );
+    files.insert(
+        "nested_import.mofo".to_string(),
+        "def f():\n    import utils\n".to_string(),
+    );
+
+    let compiler = build_in_memory_compile_service(files);
+
+    let circ = compiler
+        .compile_file(CompileFileRequest {
+            path: "a.mofo".to_string(),
+        })
+        .expect_err("circular import must fail");
+    assert!(circ.to_string().contains("Circular import detected"));
+
+    let bad_sym = compiler
+        .compile_file(CompileFileRequest {
+            path: "bad_symbol.mofo".to_string(),
+        })
+        .expect_err("missing imported name must fail");
+    assert!(bad_sym
+        .to_string()
+        .contains("Cannot import name 'missing' from module 'utils'."));
+
+    let bad_attr = compiler
+        .compile_file(CompileFileRequest {
+            path: "bad_attr.mofo".to_string(),
+        })
+        .expect_err("missing module attribute must fail");
+    assert!(bad_attr
+        .to_string()
+        .contains("Module 'utils' has no attribute 'missing'."));
+
+    let bad_call = compiler
+        .compile_file(CompileFileRequest {
+            path: "bad_call.mofo".to_string(),
+        })
+        .expect_err("missing module function must fail");
+    assert!(bad_call
+        .to_string()
+        .contains("Module 'utils' has no function 'nope'."));
+
+    let uncalled = compiler
+        .compile_file(CompileFileRequest {
+            path: "uncalled_mod_fn.mofo".to_string(),
+        })
+        .expect_err("module function without () must fail");
+    assert!(uncalled
+        .to_string()
+        .contains("Module function 'utils.add' must be called with '()'."));
+
+    let missing_mod = compiler
+        .compile_file(CompileFileRequest {
+            path: "missing_mod.mofo".to_string(),
+        })
+        .expect_err("missing module must fail");
+    assert!(missing_mod
+        .to_string()
+        .contains("Cannot import module 'nowhere'"));
+
+    let nested = compiler
+        .compile_file(CompileFileRequest {
+            path: "nested_import.mofo".to_string(),
+        })
+        .expect_err("nested import must fail");
+    assert!(nested
+        .to_string()
+        .contains("import statements are only allowed at module top level."));
+}
