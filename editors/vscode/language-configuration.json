@@ -12,5 +12,8 @@
   ],
   "brackets": [
     ["(", ")"]
-  ]
+  ],
+  "indentationRules": {
+    "increaseIndentPattern": "^\\s*(if|elif|else|while|for)\\b.*:\\s*(#.*)?$"
+  }
 }

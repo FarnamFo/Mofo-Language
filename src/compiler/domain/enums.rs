@@ -5,4 +5,10 @@ pub enum StatementKind {
     Expression,
     Assignment,
     Reassignment,
+    If,
+    While,
+    ForRange,
+    Break,
+    Continue,
+    Pass,
 }

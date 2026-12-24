@@ -77,7 +77,7 @@ impl BuiltinFn {
     }
 }
 
-/// Top-level AST statements produced by the parser.
+/// Top-level and block AST statements produced by the parser.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ASTNode {
     PrintStatement(Box<Expression>),
@@ -92,6 +92,22 @@ pub enum ASTNode {
         op: Option<BinaryOp>,
         value: Expression,
     },
+    If {
+        branches: Vec<(Expression, Vec<ASTNode>)>,
+        else_body: Option<Vec<ASTNode>>,
+    },
+    While {
+        condition: Expression,
+        body: Vec<ASTNode>,
+    },
+    ForRange {
+        var_name: String,
+        args: Vec<Expression>,
+        body: Vec<ASTNode>,
+    },
+    Break,
+    Continue,
+    Pass,
 }
 
 /// Expressions evaluated within statements.

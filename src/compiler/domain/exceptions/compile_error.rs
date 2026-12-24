@@ -15,6 +15,11 @@ pub enum CompileError {
         line: usize,
         column: usize,
     },
+    IndentationError {
+        message: String,
+        line: usize,
+        column: usize,
+    },
     ParseError {
         message: String,
         span: Option<Span>,
@@ -49,6 +54,11 @@ impl fmt::Display for CompileError {
                     line, column
                 )
             }
+            Self::IndentationError {
+                message,
+                line,
+                column,
+            } => write!(f, "Indentation Error at {}:{}: {}", line, column, message),
             Self::ParseError {
                 message,
                 span: Some(span),

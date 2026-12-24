@@ -60,6 +60,22 @@ pub enum Instruction {
         op: Option<RuntimeBinaryOp>,
         value: EvalExpr,
     },
+    If {
+        branches: Vec<(EvalExpr, Vec<Instruction>)>,
+        else_body: Option<Vec<Instruction>>,
+    },
+    While {
+        condition: EvalExpr,
+        body: Vec<Instruction>,
+    },
+    ForRange {
+        var_name: String,
+        args: Vec<EvalExpr>,
+        body: Vec<Instruction>,
+    },
+    Break,
+    Continue,
+    Pass,
 }
 
 /// Expressions evaluated at runtime.

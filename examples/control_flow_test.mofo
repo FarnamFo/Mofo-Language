@@ -1,0 +1,23 @@
+# Control flow: if/elif/else, while, and for rangef
+score: int = 85
+
+if score >= 90:
+    printf("A")
+elif score >= 80:
+    printf("B")
+else:
+    printf("C")
+
+total: int = 0
+for i in rangef(1, 6):
+    if i == 3:
+        continue
+    total += i
+printf(total)
+
+n: int = 3
+while n > 0:
+    printf(n)
+    n -= 1
+    if n == 1:
+        break

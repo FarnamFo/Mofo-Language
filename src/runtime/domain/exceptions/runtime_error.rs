@@ -29,6 +29,7 @@ pub enum RuntimeError {
         expected: &'static str,
         actual: DataType,
     },
+    ControlFlow(String),
     ValueError(String),
     DivisionByZero,
     ArithmeticOverflow(String),
@@ -69,8 +70,11 @@ impl fmt::Display for RuntimeError {
                 "Invalid argument type for {}(): expected '{}', got '{}'.",
                 func, expected, actual
             ),
+            Self::ControlFlow(msg) => write!(f, "SyntaxError: {}", msg),
             Self::ValueError(msg) => write!(f, "ValueError: {}", msg),
-            Self::DivisionByZero => write!(f, "ZeroDivisionError: integer division or modulo by zero"),
+            Self::DivisionByZero => {
+                write!(f, "ZeroDivisionError: integer division or modulo by zero")
+            }
             Self::ArithmeticOverflow(msg) => write!(f, "OverflowError: {}", msg),
             Self::OutputFailure(msg) => write!(f, "Output error: {}", msg),
             Self::InputFailure(msg) => write!(f, "Input error: {}", msg),

@@ -153,6 +153,19 @@ sudo dpkg -i mofo_0.2.0_amd64.deb
   allowed: bool = is_adult and not False
   printf(allowed)
   ```
+- **Control Flow (`if` / `elif` / `else`, `while`, `for` / `rangef`)**:
+  Uses Python-style space indentation and supports `break`, `continue`, and `pass`.
+  ```mofo
+  if age >= 18:
+      printf("Adult")
+  elif age >= 13:
+      printf("Teen")
+  else:
+      printf("Child")
+
+  for i in rangef(1, 4):
+      printf(i)
+  ```
 - **Printing (`printf`)**:
   ```mofo
   printf(expression)

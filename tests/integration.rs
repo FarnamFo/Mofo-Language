@@ -470,11 +470,11 @@ fn test_line_and_column_error_reporting() {
         "Lexing Error at 2:10: Unterminated string literal."
     );
 
-    let parse_err = run_source_captured("a: int = 1\n  b \"oops\"")
+    let parse_err = run_source_captured("a: int = 1\nb \"oops\"")
         .expect_err("parse error must report line:column");
     assert_eq!(
         parse_err.to_string(),
-        "Parsing Error at 2:5: Expected ':' or assignment operator after variable name 'b'."
+        "Parsing Error at 2:3: Expected ':' or assignment operator after variable name 'b'."
     );
 }
 
@@ -619,4 +619,105 @@ fn test_reassignment_requires_declared_variable_and_matching_type() {
     assert!(compound_mismatch
         .to_string()
         .contains("Unsupported operand type(s) for '+'"));
+}
+
+#[test]
+fn test_if_elif_else_and_pass() {
+    let source = "\
+x: int = 15
+if x < 10:
+    printf(\"small\")
+elif x < 20:
+    if x == 15:
+        printf(\"exact\")
+    else:
+        pass
+else:
+    printf(\"large\")
+
+if False:
+    printf(\"never\")
+elif False:
+    printf(\"never2\")
+else:
+    printf(\"fallback\")";
+
+    let output = run_source_captured(source).expect("if/elif/else should execute");
+    assert_eq!(output, vec!["exact", "fallback"]);
+}
+
+#[test]
+fn test_while_loop_with_continue_and_break() {
+    let source = "\
+i: int = 0
+sum: int = 0
+while i < 10:
+    i += 1
+    if i % 2 == 0:
+        continue
+    if i > 7:
+        break
+    sum += i
+printf(sum)
+printf(i)";
+
+    let output = run_source_captured(source).expect("while loop should execute");
+    // Odd numbers <= 7: 1 + 3 + 5 + 7 = 16; breaks when i == 9
+    assert_eq!(output, vec!["16", "9"]);
+}
+
+#[test]
+fn test_for_rangef_variants_and_nested_loops() {
+    let source = "\
+for a in rangef(3):
+    printf(a)
+for b in rangef(2, 5):
+    printf(b)
+for c in rangef(10, 0, -4):
+    printf(c)
+for empty in rangef(5, 2):
+    printf(empty)
+total: int = (
+    1 +
+    2 +
+    3
+)
+printf(total)";
+
+    let output = run_source_captured(source).expect("for rangef should execute");
+    assert_eq!(
+        output,
+        vec!["0", "1", "2", "2", "3", "4", "10", "6", "2", "6"]
+    );
+}
+
+#[test]
+fn test_control_flow_and_indentation_errors() {
+    let bad_dedent = run_source_captured("if True:\n    x: int = 1\n  y: int = 2")
+        .expect_err("mismatched dedent must fail");
+    assert!(bad_dedent.to_string().contains("Indentation Error at 3:3:"));
+
+    let tab_indent = run_source_captured("if True:\n\tprintf(1)")
+        .expect_err("tab indentation must fail");
+    assert!(tab_indent.to_string().contains("Indentation Error at 2:1:"));
+
+    let empty_block = run_source_captured("if True:\nprintf(1)")
+        .expect_err("missing indent must fail");
+    assert!(empty_block.to_string().contains("Expected an indented block"));
+
+    let break_outside = run_source_captured("break")
+        .expect_err("break outside loop must fail");
+    assert!(break_outside.to_string().contains("'break' outside loop"));
+
+    let continue_outside = run_source_captured("if True:\n    continue")
+        .expect_err("continue outside loop must fail");
+    assert!(continue_outside.to_string().contains("'continue' outside loop"));
+
+    let zero_step = run_source_captured("for i in rangef(0, 5, 0):\n    printf(i)")
+        .expect_err("zero step in rangef must fail");
+    assert!(zero_step.to_string().contains("rangef() arg 3 must not be zero"));
+
+    let same_line = run_source_captured("x: int = 1 y: int = 2")
+        .expect_err("two statements on one line must fail");
+    assert!(same_line.to_string().contains("Expected newline after statement"));
 }

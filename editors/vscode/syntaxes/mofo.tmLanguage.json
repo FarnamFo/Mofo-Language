@@ -32,12 +32,20 @@
       "match": "(?<![A-Za-z0-9_])[0-9]+\\b"
     },
     "keywords": {
-      "name": "keyword.operator.logical.mofo",
-      "match": "\\b(and|or|not)\\b"
+      "patterns": [
+        {
+          "name": "keyword.control.mofo",
+          "match": "\\b(if|elif|else|while|for|in|break|continue|pass)\\b"
+        },
+        {
+          "name": "keyword.operator.logical.mofo",
+          "match": "\\b(and|or|not)\\b"
+        }
+      ]
     },
     "builtins": {
       "name": "support.function.builtin.mofo",
-      "match": "\\b(printf|inputf|typef|intf|strf|boolf|absf|powf|minf|maxf)\\b(?=\\s*\\()"
+      "match": "\\b(printf|inputf|typef|intf|strf|boolf|absf|powf|minf|maxf|rangef)\\b(?=\\s*\\()"
     },
     "types": {
       "name": "storage.type.mofo",

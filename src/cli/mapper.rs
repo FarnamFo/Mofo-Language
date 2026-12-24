@@ -32,6 +32,32 @@ fn map_statement(node: ASTNode) -> Instruction {
             op: op.map(map_binary_op),
             value: map_expression(value),
         },
+        ASTNode::If {
+            branches,
+            else_body,
+        } => Instruction::If {
+            branches: branches
+                .into_iter()
+                .map(|(cond, body)| (map_expression(cond), body.into_iter().map(map_statement).collect()))
+                .collect(),
+            else_body: else_body.map(|body| body.into_iter().map(map_statement).collect()),
+        },
+        ASTNode::While { condition, body } => Instruction::While {
+            condition: map_expression(condition),
+            body: body.into_iter().map(map_statement).collect(),
+        },
+        ASTNode::ForRange {
+            var_name,
+            args,
+            body,
+        } => Instruction::ForRange {
+            var_name,
+            args: args.into_iter().map(map_expression).collect(),
+            body: body.into_iter().map(map_statement).collect(),
+        },
+        ASTNode::Break => Instruction::Break,
+        ASTNode::Continue => Instruction::Continue,
+        ASTNode::Pass => Instruction::Pass,
     }
 }
 

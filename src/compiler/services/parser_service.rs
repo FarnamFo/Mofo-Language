@@ -35,6 +35,7 @@ struct ParseCursor<'a> {
     tokens: &'a [&'a Token],
     spans: &'a [Option<Span>],
     position: usize,
+    loop_depth: usize,
 }
 
 impl<'a> ParseCursor<'a> {
@@ -43,17 +44,20 @@ impl<'a> ParseCursor<'a> {
             tokens,
             spans,
             position: 0,
+            loop_depth: 0,
         }
     }
 
     fn parse_all(&mut self) -> Result<Program, CompileError> {
         let mut statements = Vec::new();
+        self.skip_newlines();
 
         while let Some(token) = self.current_token() {
             if *token == Token::Eof {
                 break;
             }
             statements.push(self.parse_statement()?);
+            self.skip_newlines();
         }
 
         Ok(Program { statements })
@@ -79,6 +83,23 @@ impl<'a> ParseCursor<'a> {
         self.position += 1;
     }
 
+    fn skip_newlines(&mut self) {
+        while self.current_token() == Some(&Token::Newline) {
+            self.consume();
+        }
+    }
+
+    fn consume_statement_end(&mut self) -> Result<(), CompileError> {
+        match self.current_token() {
+            Some(Token::Newline) => {
+                self.consume();
+                Ok(())
+            }
+            Some(Token::Dedent | Token::Eof) | None => Ok(()),
+            _ => Err(self.error("Expected newline after statement.")),
+        }
+    }
+
     fn error(&self, message: impl Into<String>) -> CompileError {
         CompileError::parse(message, self.current_span())
     }
@@ -93,14 +114,152 @@ impl<'a> ParseCursor<'a> {
 
     fn parse_statement(&mut self) -> Result<ASTNode, CompileError> {
         match self.current_token() {
-            Some(Token::KeywordPrintf) => self.parse_print_statement(),
+            Some(Token::KeywordIf) => self.parse_if_statement(),
+            Some(Token::KeywordWhile) => self.parse_while_statement(),
+            Some(Token::KeywordFor) => self.parse_for_statement(),
+            Some(Token::KeywordBreak) => {
+                if self.loop_depth == 0 {
+                    return Err(self.error("'break' outside loop."));
+                }
+                self.consume();
+                self.consume_statement_end()?;
+                Ok(ASTNode::Break)
+            }
+            Some(Token::KeywordContinue) => {
+                if self.loop_depth == 0 {
+                    return Err(self.error("'continue' outside loop."));
+                }
+                self.consume();
+                self.consume_statement_end()?;
+                Ok(ASTNode::Continue)
+            }
+            Some(Token::KeywordPass) => {
+                self.consume();
+                self.consume_statement_end()?;
+                Ok(ASTNode::Pass)
+            }
+            Some(Token::KeywordPrintf) => {
+                let stmt = self.parse_print_statement()?;
+                self.consume_statement_end()?;
+                Ok(stmt)
+            }
             Some(Token::Identifier(_)) if self.peek_token(1) == Some(&Token::ParenOpen) => {
                 let expr = self.parse_expression()?;
+                self.consume_statement_end()?;
                 Ok(ASTNode::ExpressionStatement(Box::new(expr)))
             }
-            Some(Token::Identifier(_)) => self.parse_assignment(),
+            Some(Token::Identifier(_)) => {
+                let stmt = self.parse_assignment()?;
+                self.consume_statement_end()?;
+                Ok(stmt)
+            }
             _ => Err(self.error("Unexpected token at the start of the statement.")),
         }
+    }
+
+    fn parse_block(&mut self) -> Result<Vec<ASTNode>, CompileError> {
+        self.expect(&Token::Colon, "Expected ':' to start block.")?;
+        self.expect(&Token::Newline, "Expected newline after ':'.")?;
+        self.skip_newlines();
+        self.expect(&Token::Indent, "Expected an indented block.")?;
+
+        let mut body = Vec::new();
+        while let Some(token) = self.current_token() {
+            if *token == Token::Dedent || *token == Token::Eof {
+                break;
+            }
+            body.push(self.parse_statement()?);
+            self.skip_newlines();
+        }
+
+        if body.is_empty() {
+            return Err(self.error("Expected an indented block."));
+        }
+
+        self.expect(&Token::Dedent, "Expected dedent at end of block.")?;
+        Ok(body)
+    }
+
+    fn parse_if_statement(&mut self) -> Result<ASTNode, CompileError> {
+        self.consume(); // 'if'
+        let cond = self.parse_expression()?;
+        let body = self.parse_block()?;
+        let mut branches = vec![(cond, body)];
+
+        while self.current_token() == Some(&Token::KeywordElif) {
+            self.consume();
+            let elif_cond = self.parse_expression()?;
+            let elif_body = self.parse_block()?;
+            branches.push((elif_cond, elif_body));
+        }
+
+        let else_body = if self.current_token() == Some(&Token::KeywordElse) {
+            self.consume();
+            Some(self.parse_block()?)
+        } else {
+            None
+        };
+
+        Ok(ASTNode::If {
+            branches,
+            else_body,
+        })
+    }
+
+    fn parse_while_statement(&mut self) -> Result<ASTNode, CompileError> {
+        self.consume(); // 'while'
+        let condition = self.parse_expression()?;
+        self.loop_depth += 1;
+        let body_res = self.parse_block();
+        self.loop_depth -= 1;
+        Ok(ASTNode::While {
+            condition,
+            body: body_res?,
+        })
+    }
+
+    fn parse_for_statement(&mut self) -> Result<ASTNode, CompileError> {
+        self.consume(); // 'for'
+        let Some(Token::Identifier(name)) = self.current_token() else {
+            return Err(self.error("Expected loop variable name after 'for'."));
+        };
+        let var_name = name.clone();
+        self.consume();
+
+        self.expect(&Token::KeywordIn, "Expected 'in' after loop variable.")?;
+
+        let range_span = self.current_span();
+        let Some(Token::Identifier(iter_name)) = self.current_token() else {
+            return Err(self.error("Expected 'rangef(...)' after 'in'."));
+        };
+        if iter_name != "rangef" {
+            return Err(CompileError::parse(
+                format!("Expected 'rangef(...)' after 'in', got '{}'.", iter_name),
+                range_span,
+            ));
+        }
+        self.consume();
+
+        self.expect(&Token::ParenOpen, "Expected '(' after 'rangef'.")?;
+        let args = self.parse_argument_list()?;
+        self.expect(&Token::ParenClose, "Expected ')' after rangef arguments.")?;
+
+        if args.is_empty() || args.len() > 3 {
+            return Err(CompileError::parse(
+                format!("rangef() expected 1 to 3 arguments, got {}.", args.len()),
+                range_span,
+            ));
+        }
+
+        self.loop_depth += 1;
+        let body_res = self.parse_block();
+        self.loop_depth -= 1;
+
+        Ok(ASTNode::ForRange {
+            var_name,
+            args,
+            body: body_res?,
+        })
     }
 
     fn parse_print_statement(&mut self) -> Result<ASTNode, CompileError> {
@@ -129,7 +288,10 @@ impl<'a> ParseCursor<'a> {
 
         self.expect(
             &Token::Colon,
-            &format!("Expected ':' or assignment operator after variable name '{}'.", variable_name),
+            &format!(
+                "Expected ':' or assignment operator after variable name '{}'.",
+                variable_name
+            ),
         )?;
 
         let Some(Token::Type(var_type)) = self.current_token() else {
@@ -171,6 +333,21 @@ impl<'a> ParseCursor<'a> {
             self.consume();
         }
         mapped
+    }
+
+    fn parse_argument_list(&mut self) -> Result<Vec<Expression>, CompileError> {
+        let mut args = Vec::new();
+        if self.current_token() != Some(&Token::ParenClose) {
+            loop {
+                args.push(self.parse_expression()?);
+                if self.current_token() == Some(&Token::Comma) {
+                    self.consume();
+                } else {
+                    break;
+                }
+            }
+        }
+        Ok(args)
     }
 
     fn parse_expression(&mut self) -> Result<Expression, CompileError> {
@@ -402,19 +579,7 @@ impl<'a> ParseCursor<'a> {
         };
 
         self.consume(); // '('
-        let mut args = Vec::new();
-
-        if self.current_token() != Some(&Token::ParenClose) {
-            loop {
-                args.push(self.parse_expression()?);
-                if self.current_token() == Some(&Token::Comma) {
-                    self.consume();
-                } else {
-                    break;
-                }
-            }
-        }
-
+        let args = self.parse_argument_list()?;
         self.expect(
             &Token::ParenClose,
             &format!("Expected ')' after {} argument.", func.as_str()),

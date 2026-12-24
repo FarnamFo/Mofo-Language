@@ -13,6 +13,13 @@ use crate::runtime::ports::output_writer::OutputWriter;
 use crate::runtime::ports::symbol_repository::SymbolRepository;
 use crate::shared::enums::DataType;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StepOutcome {
+    Next,
+    Break,
+    Continue,
+}
+
 /// Application service executing runtime instructions against injected ports.
 pub struct ExecutionService {
     symbols: Box<dyn SymbolRepository>,
@@ -40,8 +47,8 @@ impl ExecutionService {
     ) -> Result<ExecutionReport, RuntimeError> {
         let mut executed = 0;
 
-        for instruction in request.instructions {
-            self.execute_instruction(instruction)?;
+        for instruction in &request.instructions {
+            self.execute_step(instruction, false)?;
             executed += 1;
         }
 
@@ -51,75 +58,202 @@ impl ExecutionService {
         })
     }
 
-    /// Executes a single instruction.
+    /// Executes a single top-level instruction.
     pub fn execute_instruction(&mut self, instruction: Instruction) -> Result<(), RuntimeError> {
+        self.execute_step(&instruction, false)?;
+        Ok(())
+    }
+
+    fn execute_block(
+        &mut self,
+        instructions: &[Instruction],
+        in_loop: bool,
+    ) -> Result<StepOutcome, RuntimeError> {
+        for instruction in instructions {
+            let outcome = self.execute_step(instruction, in_loop)?;
+            if outcome != StepOutcome::Next {
+                return Ok(outcome);
+            }
+        }
+        Ok(StepOutcome::Next)
+    }
+
+    fn execute_step(
+        &mut self,
+        instruction: &Instruction,
+        in_loop: bool,
+    ) -> Result<StepOutcome, RuntimeError> {
         match instruction {
             Instruction::Print(expr) => {
-                let value = self.evaluate(&expr)?;
-                self.output.write_line(&value.to_string())
+                let value = self.evaluate(expr)?;
+                self.output.write_line(&value.to_string())?;
+                Ok(StepOutcome::Next)
             }
             Instruction::Evaluate(expr) => {
-                self.evaluate(&expr)?;
-                Ok(())
+                self.evaluate(expr)?;
+                Ok(StepOutcome::Next)
             }
             Instruction::Assign {
                 name,
                 var_type,
                 value,
             } => {
-                let expected_type = DataType::from_str(&var_type).map_err(|_| {
+                let expected_type = DataType::from_str(var_type).map_err(|_| {
                     RuntimeError::UnsupportedType {
                         name: name.clone(),
-                        var_type,
+                        var_type: var_type.clone(),
                     }
                 })?;
-                let resolved_value = self.evaluate(&value)?;
+                let resolved_value = self.evaluate(value)?;
                 let actual_type = resolved_value.data_type();
 
                 if actual_type != expected_type {
                     return Err(RuntimeError::TypeMismatch {
-                        name,
+                        name: name.clone(),
                         expected: expected_type,
                         actual: actual_type,
                     });
                 }
 
                 self.symbols.save(VariableRecord {
-                    name,
+                    name: name.clone(),
                     data_type: expected_type,
                     value: resolved_value,
                 });
-                Ok(())
+                Ok(StepOutcome::Next)
             }
             Instruction::Reassign { name, op, value } => {
                 let existing = self
                     .symbols
-                    .get(&name)
+                    .get(name)
                     .cloned()
                     .ok_or_else(|| RuntimeError::UndefinedVariable(name.clone()))?;
 
-                let rhs = self.evaluate(&value)?;
+                let rhs = self.evaluate(value)?;
                 let new_value = match op {
                     None => rhs,
-                    Some(bin_op) => evaluate_binary(bin_op, existing.value, rhs)?,
+                    Some(bin_op) => evaluate_binary(*bin_op, existing.value, rhs)?,
                 };
 
                 if new_value.data_type() != existing.data_type {
                     return Err(RuntimeError::TypeMismatch {
-                        name,
+                        name: name.clone(),
                         expected: existing.data_type,
                         actual: new_value.data_type(),
                     });
                 }
 
                 self.symbols.save(VariableRecord {
-                    name,
+                    name: name.clone(),
                     data_type: existing.data_type,
                     value: new_value,
                 });
-                Ok(())
+                Ok(StepOutcome::Next)
+            }
+            Instruction::If {
+                branches,
+                else_body,
+            } => {
+                for (condition, body) in branches {
+                    if self.evaluate(condition)?.is_truthy() {
+                        return self.execute_block(body, in_loop);
+                    }
+                }
+                if let Some(body) = else_body {
+                    return self.execute_block(body, in_loop);
+                }
+                Ok(StepOutcome::Next)
+            }
+            Instruction::While { condition, body } => {
+                while self.evaluate(condition)?.is_truthy() {
+                    match self.execute_block(body, true)? {
+                        StepOutcome::Break => break,
+                        StepOutcome::Continue | StepOutcome::Next => {}
+                    }
+                }
+                Ok(StepOutcome::Next)
+            }
+            Instruction::ForRange {
+                var_name,
+                args,
+                body,
+            } => self.execute_for_range(var_name, args, body),
+            Instruction::Break => {
+                if !in_loop {
+                    return Err(RuntimeError::ControlFlow(
+                        "'break' outside loop".to_string(),
+                    ));
+                }
+                Ok(StepOutcome::Break)
+            }
+            Instruction::Continue => {
+                if !in_loop {
+                    return Err(RuntimeError::ControlFlow(
+                        "'continue' outside loop".to_string(),
+                    ));
+                }
+                Ok(StepOutcome::Continue)
+            }
+            Instruction::Pass => Ok(StepOutcome::Next),
+        }
+    }
+
+    fn execute_for_range(
+        &mut self,
+        var_name: &str,
+        arg_exprs: &[EvalExpr],
+        body: &[Instruction],
+    ) -> Result<StepOutcome, RuntimeError> {
+        let mut vals = Vec::with_capacity(arg_exprs.len());
+        for expr in arg_exprs {
+            let val = self.evaluate(expr)?;
+            vals.push(expect_int("rangef", &val)?);
+        }
+
+        let (start, stop, step) = match vals.as_slice() {
+            [stop] => (0_i128, i128::from(*stop), 1_i128),
+            [start, stop] => (i128::from(*start), i128::from(*stop), 1_i128),
+            [start, stop, step] => (i128::from(*start), i128::from(*stop), i128::from(*step)),
+            _ => {
+                return Err(RuntimeError::ValueError(format!(
+                    "rangef() expected 1 to 3 arguments, got {}",
+                    vals.len()
+                )));
+            }
+        };
+
+        if step == 0 {
+            return Err(RuntimeError::ValueError(
+                "rangef() arg 3 must not be zero".to_string(),
+            ));
+        }
+
+        if let Some(existing) = self.symbols.get(var_name) {
+            if existing.data_type != DataType::Int {
+                return Err(RuntimeError::TypeMismatch {
+                    name: var_name.to_string(),
+                    expected: existing.data_type,
+                    actual: DataType::Int,
+                });
             }
         }
+
+        let mut current = start;
+        while (step > 0 && current < stop) || (step < 0 && current > stop) {
+            self.symbols.save(VariableRecord {
+                name: var_name.to_string(),
+                data_type: DataType::Int,
+                value: Value::Int(current as i64),
+            });
+
+            match self.execute_block(body, true)? {
+                StepOutcome::Break => break,
+                StepOutcome::Continue | StepOutcome::Next => {}
+            }
+            current += step;
+        }
+
+        Ok(StepOutcome::Next)
     }
 
     fn evaluate(&mut self, expr: &EvalExpr) -> Result<Value, RuntimeError> {
