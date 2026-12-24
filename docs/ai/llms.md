@@ -6,8 +6,8 @@
 # mofo@0.5.0 | AI-SPEC (indent=4sp;NO tabs;comments=#)
 
 ## TYPES
-T := str | int(i64) | float(f64) | bool(True|False) | type | list[T] | dict[K,V]
-K := str|int|bool; empty `[]`/`{}` require typed target; list/dict=mut_ref; str=immut
+T := str | int(i64) | float(f64) | bool(True|False) | type | list[T] | dict[K,V] | Option[T]
+K := str|int|bool; empty `[]`/`{}` require typed target; `None` matches Option[T]; list/dict=mut_ref; str=immut
 
 ## GRAMMAR
 Decl    := id ":" T "=" Expr                      # :T MANDATORY on init
@@ -26,7 +26,8 @@ Stmt    := Decl|Assign|If|While|ForRng|ForEach|LoopCtl|Fn|Ret|Expr
 ## OPS & SEMANTICS
 Arith   := + - * / // % ** u+ u-  # / -> float always; //,% = Py floor; int+float -> float; + concats str|list[T]
 Cmp     := == != < <= > >= in "not in"  # Py-chained short-circuit -> bool; `in` works on str,list[T],dict[K,V]
-Logic   := and or not                      # short-circuit value; falsy={False,0,0.0,"",[]}
+Logic   := and or not                      # short-circuit value; falsy={False,0,0.0,"",[],{},None}
+Narrow  := `if x!=None:` | `if x==None: exit` | `requires x!=None` -> narrows x:Option[T] to T
 Index   := target"["int"]"                 # i<0 -> len+i; literal-list oob rejected statically
 Slice   := target"["[int]":"[int][":"[int]]"]" # new str|list[T]; step==0 rejected statically
 
@@ -35,7 +36,7 @@ inputf(p?:str)->str | typef(x)->type | intf(x?)->int | floatf(x?)->float
 strf(x?)->str | boolf(x?)->bool | absf(n)->n | powf(b,e[,m])->num
 minf(a,b,...|list[T])->T | maxf(a,b,...|list[T])->T | lenf(str|list[T]|dict[K,V])->int
 popf(xs:list[T],i?:int)->T | splitf(s:str,sep?:str)->list[str] | joinf(sep:str,xs:list[str])->str | trimf(s:str)->str
-keysf(d:dict[K,V])->list[K] | valuesf(d:dict[K,V])->list[V]
+keysf(d:dict[K,V])->list[K] | valuesf(d:dict[K,V])->list[V] | getf(d:dict[K,V],k:K)->Option[V] | unwrapf(o:Option[T],d?:T)->T
 # Statements (not exprs): printf(x), appendf(xs,v), sortf(xs), assertf(cond[,msg])
 
 ## BANNED PYTHONISMS (WILL FAIL)

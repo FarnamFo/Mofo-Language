@@ -73,6 +73,12 @@ Returns a `list[K]` of all keys in `d: dict[K, V]` in insertion order.
 ### `valuesf(d) -> list[V]`
 Returns a `list[V]` of all values in `d: dict[K, V]` in insertion order.
 
+### `getf(d, key) -> Option[V]`
+Non-throwing dictionary lookup: returns the value for `key` if present in `d: dict[K, V]`, or `None` if missing.
+
+### `unwrapf(opt[, default]) -> T`
+Returns the inner value from `opt: Option[T]`. If `opt` is `None`, returns `default` when provided or raises `ValueError` otherwise.
+
 ### `appendf(items, val)` *(statement)*
 Appends `val` to the end of `items: list[T]` in place. `val` must match element type `T`.
 

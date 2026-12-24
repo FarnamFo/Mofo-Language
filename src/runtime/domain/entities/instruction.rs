@@ -55,6 +55,8 @@ pub enum RuntimeBuiltin {
     Trimf,
     Keysf,
     Valuesf,
+    Getf,
+    Unwrapf,
 }
 
 /// Typed parameter in a runtime function definition.
@@ -135,6 +137,7 @@ pub enum EvalExpr {
     IntLiteral(i64),
     FloatLiteral(f64),
     BoolLiteral(bool),
+    NoneLiteral,
     ListLiteral(Vec<EvalExpr>),
     DictLiteral(Vec<(EvalExpr, EvalExpr)>),
     Index {

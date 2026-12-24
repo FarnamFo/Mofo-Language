@@ -44,6 +44,7 @@ pub enum Token {
     IntLiteral(String),
     FloatLiteral(String),
     BoolLiteral(bool),
+    NoneLiteral,
     Type(String),
     Colon,
     Comma,

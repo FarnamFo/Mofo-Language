@@ -116,6 +116,7 @@ pub enum Value {
     Float(f64),
     Bool(bool),
     Type(DataType),
+    None,
     List(ListData),
     Dict(DictData),
 }
@@ -129,6 +130,7 @@ impl Value {
             Self::Float(_) => DataType::Float,
             Self::Bool(_) => DataType::Bool,
             Self::Type(_) => DataType::Type,
+            Self::None => DataType::None,
             Self::List(list) => {
                 if let Some(elem) = &list.elem_type {
                     DataType::List(Box::new(elem.clone()))
@@ -162,7 +164,7 @@ impl Value {
         }
     }
 
-    /// Evaluates Python-like truthiness (`False`, `0`, `0.0`, `""`, `[]`, and `{}` are falsy).
+    /// Evaluates Python-like truthiness (`False`, `0`, `0.0`, `""`, `[]`, `{}`, and `None` are falsy).
     pub fn is_truthy(&self) -> bool {
         match self {
             Self::Bool(b) => *b,
@@ -170,23 +172,90 @@ impl Value {
             Self::Float(n) => *n != 0.0,
             Self::Str(s) => !s.is_empty(),
             Self::Type(_) => true,
+            Self::None => false,
             Self::List(list) => !list.items.lock().expect("list lock poisoned").is_empty(),
             Self::Dict(dict) => !dict.inner.lock().expect("dict lock poisoned").order.is_empty(),
         }
     }
 
+    /// Returns `true` when this runtime value satisfies the declared static `DataType`.
+    pub fn matches_type(&self, expected: &DataType) -> bool {
+        match expected {
+            DataType::Option(inner) => {
+                matches!(self, Self::None) || self.matches_type(inner)
+            }
+            DataType::List(expected_inner) => {
+                if let Self::List(list) = self {
+                    match &list.elem_type {
+                        Some(actual_inner) => actual_inner == expected_inner.as_ref(),
+                        None => true,
+                    }
+                } else {
+                    false
+                }
+            }
+            DataType::Dict(exp_k, exp_v) => {
+                if let Self::Dict(dict) = self {
+                    match (&dict.key_type, &dict.val_type) {
+                        (Some(ak), Some(av)) => ak == exp_k.as_ref() && av == exp_v.as_ref(),
+                        _ => true,
+                    }
+                } else {
+                    false
+                }
+            }
+            _ => self.data_type() == *expected,
+        }
+    }
+
     /// Annotates an empty or untyped collection with its declared static element/key-value types.
     pub fn apply_expected_type(&mut self, expected: &DataType) {
+        if let DataType::Option(inner) = expected {
+            if !matches!(self, Self::None) {
+                self.apply_expected_type(inner);
+            }
+            return;
+        }
         match (self, expected) {
-            (Self::List(list), DataType::List(inner)) if list.elem_type.is_none() => {
-                list.elem_type = Some((**inner).clone());
+            (Self::List(list), DataType::List(inner)) => {
+                let compatible_upgrade = match &list.elem_type {
+                    None => true,
+                    Some(actual) => {
+                        matches!(
+                            inner.as_ref(),
+                            DataType::Option(opt_inner)
+                                if actual == opt_inner.as_ref() || *actual == DataType::None
+                        )
+                    }
+                };
+                if compatible_upgrade {
+                    list.elem_type = Some((**inner).clone());
+                }
+                let mut guard = list.items.lock().expect("list lock poisoned");
+                for item in guard.iter_mut() {
+                    item.apply_expected_type(inner);
+                }
             }
             (Self::Dict(dict), DataType::Dict(k, v)) => {
                 if dict.key_type.is_none() {
                     dict.key_type = Some((**k).clone());
                 }
-                if dict.val_type.is_none() {
+                let val_upgrade = match &dict.val_type {
+                    None => true,
+                    Some(actual) => {
+                        matches!(
+                            v.as_ref(),
+                            DataType::Option(opt_inner)
+                                if actual == opt_inner.as_ref() || *actual == DataType::None
+                        )
+                    }
+                };
+                if val_upgrade {
                     dict.val_type = Some((**v).clone());
+                }
+                let mut guard = dict.inner.lock().expect("dict lock poisoned");
+                for (_, val) in guard.order.iter_mut() {
+                    val.apply_expected_type(v);
                 }
             }
             _ => {}
@@ -222,6 +291,7 @@ impl fmt::Display for Value {
             }
             Self::Bool(b) => f.write_str(if *b { "True" } else { "False" }),
             Self::Type(dt) => write!(f, "<class '{}'>", dt),
+            Self::None => f.write_str("None"),
             Self::List(list) => {
                 let guard = list.items.lock().expect("list lock poisoned");
                 f.write_str("[")?;

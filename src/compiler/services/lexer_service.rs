@@ -525,6 +525,7 @@ impl<'a> LexCursor<'a> {
             "assertf" => Token::KeywordAssertf,
             "True" => Token::BoolLiteral(true),
             "False" => Token::BoolLiteral(false),
+            "None" => Token::NoneLiteral,
             _ if DataType::from_str(word).is_ok() => Token::Type(word.to_string()),
             _ => Token::Identifier(word.to_string()),
         };

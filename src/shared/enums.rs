@@ -9,8 +9,10 @@ pub enum DataType {
     Float,
     Bool,
     Type,
+    None,
     List(Box<DataType>),
     Dict(Box<DataType>, Box<DataType>),
+    Option(Box<DataType>),
 }
 
 impl DataType {
@@ -27,8 +29,10 @@ impl DataType {
             Self::Float => "float".to_string(),
             Self::Bool => "bool".to_string(),
             Self::Type => "type".to_string(),
+            Self::None => "None".to_string(),
             Self::List(inner) => format!("list[{}]", inner),
             Self::Dict(k, v) => format!("dict[{}, {}]", k, v),
+            Self::Option(inner) => format!("Option[{}]", inner),
         }
     }
 }
@@ -41,8 +45,10 @@ impl fmt::Display for DataType {
             Self::Float => f.write_str("float"),
             Self::Bool => f.write_str("bool"),
             Self::Type => f.write_str("type"),
+            Self::None => f.write_str("None"),
             Self::List(inner) => write!(f, "list[{}]", inner),
             Self::Dict(k, v) => write!(f, "dict[{}, {}]", k, v),
+            Self::Option(inner) => write!(f, "Option[{}]", inner),
         }
     }
 }
@@ -75,6 +81,13 @@ impl FromStr for DataType {
                         let val_type = Self::from_str(raw_v)?;
                         return Ok(Self::Dict(Box::new(key_type), Box::new(val_type)));
                     }
+                }
+                if let Some(rest) = other.strip_prefix("Option[").and_then(|r| r.strip_suffix(']')) {
+                    let inner = Self::from_str(rest)?;
+                    if matches!(inner, Self::Option(_)) {
+                        return Err("Nested 'Option[Option[...]]' is not supported.".to_string());
+                    }
+                    return Ok(Self::Option(Box::new(inner)));
                 }
                 Err(format!("Unsupported type '{}'.", other))
             }

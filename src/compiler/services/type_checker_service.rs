@@ -16,9 +16,13 @@ enum ExprType {
 
 impl ExprType {
     fn matches_expected(&self, expected: &DataType) -> bool {
-        match self {
-            Self::Exact(actual) => actual == expected,
-            Self::Dynamic => true,
+        match (self, expected) {
+            (Self::Dynamic, _) => true,
+            (Self::Exact(DataType::None), DataType::Option(_)) => true,
+            (Self::Exact(actual), DataType::Option(inner)) => {
+                actual == expected || actual == inner.as_ref()
+            }
+            (Self::Exact(actual), _) => actual == expected,
         }
     }
 
@@ -123,6 +127,18 @@ impl TypeEnv {
             locs.insert(name, dt);
         } else {
             self.globals.insert(name, dt);
+        }
+    }
+
+    fn narrow_var_to_inner(&mut self, var_name: &str) {
+        if let Some(locs) = &mut self.locals {
+            if let Some(DataType::Option(inner)) = locs.get(var_name).cloned() {
+                locs.insert(var_name.to_string(), *inner);
+                return;
+            }
+        }
+        if let Some(DataType::Option(inner)) = self.globals.get(var_name).cloned() {
+            self.globals.insert(var_name.to_string(), *inner);
         }
     }
 
@@ -296,18 +312,46 @@ impl TypeEnv {
                 branches,
                 else_body,
             } => {
-                for (cond, body) in branches {
+                let mut cumulative_else_narrowings: Vec<String> = Vec::new();
+                let mut post_if_narrowings: Vec<String> = Vec::new();
+
+                for (idx, (cond, body)) in branches.iter().enumerate() {
                     self.require_value(cond, None)?;
                     let snap = self.snapshot_scope();
+                    for v in &cumulative_else_narrowings {
+                        self.narrow_var_to_inner(v);
+                    }
+                    let mut branch_narrowings = Vec::new();
+                    collect_not_none_vars(cond, &mut branch_narrowings);
+                    for v in &branch_narrowings {
+                        self.narrow_var_to_inner(v);
+                    }
+                    let res = self.check_block(body);
+                    self.restore_scope(snap);
+                    res?;
+
+                    if let Some(is_none_var) = extract_is_none_var(cond) {
+                        cumulative_else_narrowings.push(is_none_var.clone());
+                        if idx == 0
+                            && branches.len() == 1
+                            && else_body.is_none()
+                            && block_definitely_exits(body)
+                        {
+                            post_if_narrowings.push(is_none_var);
+                        }
+                    }
+                }
+                if let Some(body) = else_body {
+                    let snap = self.snapshot_scope();
+                    for v in &cumulative_else_narrowings {
+                        self.narrow_var_to_inner(v);
+                    }
                     let res = self.check_block(body);
                     self.restore_scope(snap);
                     res?;
                 }
-                if let Some(body) = else_body {
-                    let snap = self.snapshot_scope();
-                    let res = self.check_block(body);
-                    self.restore_scope(snap);
-                    res?;
+                for v in post_if_narrowings {
+                    self.narrow_var_to_inner(&v);
                 }
                 Ok(())
             }
@@ -436,6 +480,13 @@ impl TypeEnv {
                 })();
 
                 let body_res = if contract_res.is_ok() {
+                    let mut req_narrowings = Vec::new();
+                    for req in &contracts.requires {
+                        collect_not_none_vars(req, &mut req_narrowings);
+                    }
+                    for v in req_narrowings {
+                        self.narrow_var_to_inner(&v);
+                    }
                     self.check_block(body)
                 } else {
                     Ok(())
@@ -575,6 +626,7 @@ impl TypeEnv {
             Expression::IntLiteral(_) => Ok(Some(ExprType::Exact(DataType::Int))),
             Expression::FloatLiteral(_) => Ok(Some(ExprType::Exact(DataType::Float))),
             Expression::BoolLiteral(_) => Ok(Some(ExprType::Exact(DataType::Bool))),
+            Expression::NoneLiteral => Ok(Some(ExprType::Exact(DataType::None))),
             Expression::ListLiteral(items) => self.check_list_literal(items, expected, expr.span),
             Expression::DictLiteral(entries) => self.check_dict_literal(entries, expected, expr.span),
             Expression::Index { target, index } => {
@@ -743,7 +795,11 @@ impl TypeEnv {
         expected: Option<&DataType>,
         span: Option<Span>,
     ) -> Result<Option<ExprType>, CompileError> {
-        let expected_elem = match expected {
+        let unwrapped = match expected {
+            Some(DataType::Option(inner)) => Some(inner.as_ref()),
+            other => other,
+        };
+        let expected_elem = match unwrapped {
             Some(DataType::List(inner)) => Some(inner.as_ref()),
             _ => None,
         };
@@ -805,7 +861,11 @@ impl TypeEnv {
         expected: Option<&DataType>,
         span: Option<Span>,
     ) -> Result<Option<ExprType>, CompileError> {
-        let (expected_k, expected_v) = match expected {
+        let unwrapped = match expected {
+            Some(DataType::Option(inner)) => Some(inner.as_ref()),
+            other => other,
+        };
+        let (expected_k, expected_v) = match unwrapped {
             Some(DataType::Dict(k, v)) => (Some(k.as_ref()), Some(v.as_ref())),
             _ => (None, None),
         };
@@ -1210,6 +1270,58 @@ impl TypeEnv {
                     ));
                 }
             },
+            BuiltinFn::Getf => match &arg_types[0] {
+                ExprType::Exact(DataType::Dict(k, v)) => {
+                    if !arg_types[1].matches_expected(k) {
+                        return Err(CompileError::type_error(
+                            format!(
+                                "Dict key must be '{}', got '{}'.",
+                                k,
+                                arg_types[1].label()
+                            ),
+                            args[1].span.or(span),
+                        ));
+                    }
+                    ExprType::Exact(DataType::Option(v.clone()))
+                }
+                ExprType::Dynamic => ExprType::Dynamic,
+                other => {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for getf(): expected 'dict[K, V]', got '{}'.",
+                            other.label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+            },
+            BuiltinFn::Unwrapf => match &arg_types[0] {
+                ExprType::Exact(DataType::Option(inner)) => {
+                    if let Some(default_t) = arg_types.get(1) {
+                        if !default_t.matches_expected(inner) {
+                            return Err(CompileError::type_error(
+                                format!(
+                                    "Invalid default type for unwrapf(): expected '{}', got '{}'.",
+                                    inner,
+                                    default_t.label()
+                                ),
+                                args[1].span.or(span),
+                            ));
+                        }
+                    }
+                    ExprType::Exact((**inner).clone())
+                }
+                ExprType::Dynamic => ExprType::Dynamic,
+                other => {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for unwrapf(): expected 'Option[T]', got '{}'.",
+                            other.label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+            },
             BuiltinFn::Appendf | BuiltinFn::Sortf => unreachable!("handled above"),
         };
 
@@ -1389,6 +1501,65 @@ fn statement_definitely_returns(stmt: &Spanned<ASTNode>) -> bool {
         }
         _ => false,
     }
+}
+
+fn block_definitely_exits(body: &[Spanned<ASTNode>]) -> bool {
+    body.iter().any(statement_definitely_exits)
+}
+
+fn statement_definitely_exits(stmt: &Spanned<ASTNode>) -> bool {
+    match &stmt.node {
+        ASTNode::Return(_) | ASTNode::Break | ASTNode::Continue => true,
+        ASTNode::If {
+            branches,
+            else_body: Some(else_stmts),
+        } => {
+            branches
+                .iter()
+                .all(|(_, branch_body)| block_definitely_exits(branch_body))
+                && block_definitely_exits(else_stmts)
+        }
+        _ => false,
+    }
+}
+
+fn collect_not_none_vars(expr: &Spanned<Expression>, out: &mut Vec<String>) {
+    match &expr.node {
+        Expression::Binary {
+            op: BinaryOp::And,
+            left,
+            right,
+        } => {
+            collect_not_none_vars(left, out);
+            collect_not_none_vars(right, out);
+        }
+        Expression::Comparison { left, comparisons } if comparisons.len() == 1 => {
+            let (op, rhs) = &comparisons[0];
+            if *op == CompareOp::Ne {
+                match (&left.node, &rhs.node) {
+                    (Expression::Variable(name), Expression::NoneLiteral)
+                    | (Expression::NoneLiteral, Expression::Variable(name)) => {
+                        out.push(name.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn extract_is_none_var(expr: &Spanned<Expression>) -> Option<String> {
+    if let Expression::Comparison { left, comparisons } = &expr.node {
+        if comparisons.len() == 1 && comparisons[0].0 == CompareOp::Eq {
+            return match (&left.node, &comparisons[0].1.node) {
+                (Expression::Variable(name), Expression::NoneLiteral)
+                | (Expression::NoneLiteral, Expression::Variable(name)) => Some(name.clone()),
+                _ => None,
+            };
+        }
+    }
+    None
 }
 
 fn binary_op_symbol(op: BinaryOp) -> &'static str {

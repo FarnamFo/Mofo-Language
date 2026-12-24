@@ -603,6 +603,14 @@ impl<'a> ParseCursor<'a> {
                 self.expect(&Token::BracketClose, "Expected ']' after dict value type.")?;
                 Ok(format!("dict[{}, {}]", key_ty, val_ty))
             }
+            Some(Token::Identifier(id)) if id == "Option" => {
+                self.consume();
+                self.expect(&Token::BracketOpen, "Expected '[' after 'Option' type.")?;
+                let inner =
+                    self.parse_type_annotation("Expected inner type inside 'Option[...]'.")?;
+                self.expect(&Token::BracketClose, "Expected ']' after Option inner type.")?;
+                Ok(format!("Option[{}]", inner))
+            }
             _ => Err(self.error(missing_msg)),
         }
     }
@@ -954,6 +962,10 @@ impl<'a> ParseCursor<'a> {
                 self.consume();
                 Ok(Spanned::new(expr, span))
             }
+            Some(Token::NoneLiteral) => {
+                self.consume();
+                Ok(Spanned::new(Expression::NoneLiteral, span))
+            }
             Some(Token::ParenOpen) => {
                 self.consume();
                 let expr = self.parse_expression()?;
@@ -1050,9 +1062,9 @@ impl<'a> ParseCursor<'a> {
             | BuiltinFn::Trimf
             | BuiltinFn::Keysf
             | BuiltinFn::Valuesf => count == 1,
-            BuiltinFn::Popf | BuiltinFn::Splitf => count == 1 || count == 2,
+            BuiltinFn::Popf | BuiltinFn::Splitf | BuiltinFn::Unwrapf => count == 1 || count == 2,
             BuiltinFn::Powf => count == 2 || count == 3,
-            BuiltinFn::Appendf | BuiltinFn::Joinf => count == 2,
+            BuiltinFn::Appendf | BuiltinFn::Joinf | BuiltinFn::Getf => count == 2,
             BuiltinFn::Minf | BuiltinFn::Maxf => count >= 1,
         };
 
@@ -1073,9 +1085,9 @@ impl<'a> ParseCursor<'a> {
             | BuiltinFn::Trimf
             | BuiltinFn::Keysf
             | BuiltinFn::Valuesf => "1",
-            BuiltinFn::Popf | BuiltinFn::Splitf => "1 or 2",
+            BuiltinFn::Popf | BuiltinFn::Splitf | BuiltinFn::Unwrapf => "1 or 2",
             BuiltinFn::Powf => "2 or 3",
-            BuiltinFn::Appendf | BuiltinFn::Joinf => "2",
+            BuiltinFn::Appendf | BuiltinFn::Joinf | BuiltinFn::Getf => "2",
             BuiltinFn::Minf | BuiltinFn::Maxf => "at least 1",
         };
 

@@ -70,6 +70,8 @@ pub enum BuiltinFn {
     Trimf,
     Keysf,
     Valuesf,
+    Getf,
+    Unwrapf,
 }
 
 impl BuiltinFn {
@@ -95,6 +97,8 @@ impl BuiltinFn {
             "trimf" => Some(Self::Trimf),
             "keysf" => Some(Self::Keysf),
             "valuesf" => Some(Self::Valuesf),
+            "getf" => Some(Self::Getf),
+            "unwrapf" => Some(Self::Unwrapf),
             _ => None,
         }
     }
@@ -120,6 +124,8 @@ impl BuiltinFn {
             Self::Trimf => "trimf",
             Self::Keysf => "keysf",
             Self::Valuesf => "valuesf",
+            Self::Getf => "getf",
+            Self::Unwrapf => "unwrapf",
         }
     }
 }
@@ -202,6 +208,7 @@ pub enum Expression {
     IntLiteral(i64),
     FloatLiteral(f64),
     BoolLiteral(bool),
+    NoneLiteral,
     ListLiteral(Vec<Spanned<Expression>>),
     DictLiteral(Vec<(Spanned<Expression>, Spanned<Expression>)>),
     Index {

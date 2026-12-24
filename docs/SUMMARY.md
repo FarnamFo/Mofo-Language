@@ -13,6 +13,7 @@
 - [Functions & Recursion](language/functions.md)
 - [Typed Lists](language/lists.md)
 - [Typed Dictionaries](language/dicts.md)
+- [Safe Nullability (`Option[T]`)](language/options.md)
 - [Design-by-Contract & Assertions](language/contracts.md)
 - [Built-in Functions Reference](language/builtins.md)
 - [Differences from Python](language/python-differences.md)

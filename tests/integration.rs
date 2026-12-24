@@ -1924,3 +1924,100 @@ fn test_dict_static_and_runtime_errors() {
         "Execution Error: KeyError: missing"
     );
 }
+
+#[test]
+fn test_option_type_none_narrowing_getf_and_unwrapf() {
+    let source = "\
+def safe_score(board: dict[str, int], name: str) -> int:
+    found: Option[int] = getf(board, name)
+    if found == None:
+        return 0
+    return found + 1
+
+def require_some(val: Option[int]) -> int:
+    requires val != None
+    return val * 2
+
+def with_else(val: Option[str]) -> str:
+    if val == None:
+        return \"empty\"
+    else:
+        return val + \"!\"
+
+a: Option[int] = None
+b: Option[int] = 20
+xs: list[Option[int]] = [1, None]
+appendf(xs, 3)
+
+scores: dict[str, int] = {\"alice\": 41}
+printf(a)
+printf(b)
+printf(xs)
+printf(safe_score(scores, \"alice\"))
+printf(safe_score(scores, \"bob\"))
+printf(require_some(15))
+printf(with_else(None))
+printf(with_else(\"hi\"))
+printf(unwrapf(getf(scores, \"alice\")))
+printf(unwrapf(getf(scores, \"bob\"), -1))
+printf(boolf(a))";
+
+    let output = run_source_captured(source).expect("Option[T] narrowing and helpers should pass");
+    assert_eq!(
+        output,
+        vec![
+            "None", "20", "[1, None, 3]", "42", "0", "30", "empty", "hi!", "41", "-1", "False",
+        ]
+    );
+}
+
+#[test]
+fn test_option_static_and_runtime_errors() {
+    let none_to_int = run_source_captured("x: int = None")
+        .expect_err("assigning None to non-Option int must fail check");
+    assert!(none_to_int
+        .to_string()
+        .contains("Type mismatch for variable 'x': expected 'int', got 'None'."));
+
+    let opt_to_int = run_source_captured("x: Option[int] = 5\ny: int = x")
+        .expect_err("assigning unnarrowed Option[int] to int must fail check");
+    assert!(opt_to_int
+        .to_string()
+        .contains("Type mismatch for variable 'y': expected 'int', got 'Option[int]'."));
+
+    let opt_arith = run_source_captured("x: Option[int] = 5\nprintf(x + 1)")
+        .expect_err("arithmetic on unnarrowed Option[int] must fail check");
+    assert!(opt_arith
+        .to_string()
+        .contains("Unsupported operand type(s) for '+': 'Option[int]' and 'int'."));
+
+    let bad_branch_no_return = run_source_captured(
+        "def f(x: Option[int]) -> int:\n    if x == None:\n        printf(0)\n    return x",
+    )
+    .expect_err("non-exiting if == None must not narrow after if");
+    assert!(bad_branch_no_return
+        .to_string()
+        .contains("Return type mismatch in f(): expected 'int', got 'Option[int]'."));
+
+    let nested_opt = run_source_captured("x: Option[Option[int]] = None")
+        .expect_err("nested Option must fail check");
+    assert!(nested_opt
+        .to_string()
+        .contains("Nested 'Option[Option[...]]' is not supported."));
+
+    let unwrap_none = run_source_captured("x: Option[int] = None\nprintf(unwrapf(x))")
+        .expect_err("unwrapf on None without default must fail at runtime");
+    assert_eq!(
+        unwrap_none.to_string(),
+        "Execution Error: ValueError: called unwrapf() on None"
+    );
+
+    let req_opt_violation = run_source_captured(
+        "def need(x: Option[int]) -> int:\n    requires x != None\n    return x\nprintf(need(None))",
+    )
+    .expect_err("violated requires x != None must raise PreconditionError");
+    assert_eq!(
+        req_opt_violation.to_string(),
+        "Execution Error: PreconditionError: need() violated 'requires' contract #1."
+    );
+}

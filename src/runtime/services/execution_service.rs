@@ -191,13 +191,12 @@ impl ExecutionService {
                 })?;
                 let mut resolved_value = self.evaluate(value)?;
                 resolved_value.apply_expected_type(&expected_type);
-                let actual_type = resolved_value.data_type();
 
-                if actual_type != expected_type {
+                if !resolved_value.matches_type(&expected_type) {
                     return Err(RuntimeError::TypeMismatch {
                         name: name.clone(),
                         expected: expected_type,
-                        actual: actual_type,
+                        actual: resolved_value.data_type(),
                     });
                 }
 
@@ -222,7 +221,7 @@ impl ExecutionService {
                 };
                 new_value.apply_expected_type(&existing.data_type);
 
-                if new_value.data_type() != existing.data_type {
+                if !new_value.matches_type(&existing.data_type) {
                     return Err(RuntimeError::TypeMismatch {
                         name: name.clone(),
                         expected: existing.data_type,
@@ -262,7 +261,7 @@ impl ExecutionService {
 
                         if let Some(expected_elem) = &list.elem_type {
                             new_elem.apply_expected_type(expected_elem);
-                            if new_elem.data_type() != *expected_elem {
+                            if !new_elem.matches_type(expected_elem) {
                                 return Err(RuntimeError::TypeMismatch {
                                     name: "list element".to_string(),
                                     expected: expected_elem.clone(),
@@ -306,7 +305,7 @@ impl ExecutionService {
                         };
                         if let Some(expected_v) = &dict.val_type {
                             new_val.apply_expected_type(expected_v);
-                            if new_val.data_type() != *expected_v {
+                            if !new_val.matches_type(expected_v) {
                                 return Err(RuntimeError::TypeMismatch {
                                     name: "dict value".to_string(),
                                     expected: expected_v.clone(),
@@ -589,7 +588,7 @@ impl ExecutionService {
         for (expr, (param_name, expected_type)) in arg_exprs.iter().zip(func.params.iter()) {
             let mut val = self.evaluate(expr)?;
             val.apply_expected_type(expected_type);
-            if val.data_type() != *expected_type {
+            if !val.matches_type(expected_type) {
                 return Err(RuntimeError::TypeMismatch {
                     name: param_name.clone(),
                     expected: expected_type.clone(),
@@ -624,7 +623,7 @@ impl ExecutionService {
             let ret_val = match (func.return_type.clone(), step) {
                 (Some(expected), StepOutcome::Return(Some(mut val))) => {
                     val.apply_expected_type(&expected);
-                    if val.data_type() != expected {
+                    if !val.matches_type(&expected) {
                         return Err(RuntimeError::ReturnTypeMismatch {
                             name: name.to_string(),
                             expected,
@@ -681,6 +680,7 @@ impl ExecutionService {
             EvalExpr::IntLiteral(value) => Ok(Value::Int(*value)),
             EvalExpr::FloatLiteral(value) => Ok(Value::Float(*value)),
             EvalExpr::BoolLiteral(value) => Ok(Value::Bool(*value)),
+            EvalExpr::NoneLiteral => Ok(Value::None),
             EvalExpr::ListLiteral(exprs) => {
                 let mut items = Vec::with_capacity(exprs.len());
                 for item_expr in exprs {
@@ -968,7 +968,7 @@ impl ExecutionService {
                 let mut val = args[1].clone();
                 if let Some(expected_elem) = &list.elem_type {
                     val.apply_expected_type(expected_elem);
-                    if val.data_type() != *expected_elem {
+                    if !val.matches_type(expected_elem) {
                         return Err(RuntimeError::InvalidArgumentType {
                             func: "appendf",
                             expected: "matching list element type",
@@ -1115,6 +1115,33 @@ impl ExecutionService {
                     .collect();
                 Value::List(ListData::new(dict.val_type.clone(), values))
             }
+            RuntimeBuiltin::Getf => {
+                let Value::Dict(dict) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "getf",
+                        expected: "dict",
+                        actual: args[0].data_type(),
+                    });
+                };
+                let Some(dk) = DictKey::from_value(&args[1]) else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "getf",
+                        expected: "str, int, or bool key",
+                        actual: args[1].data_type(),
+                    });
+                };
+                let guard = dict.inner.lock().expect("dict lock poisoned");
+                guard.get(&dk).cloned().unwrap_or(Value::None)
+            }
+            RuntimeBuiltin::Unwrapf => match (&args[0], args.get(1)) {
+                (Value::None, Some(default_val)) => default_val.clone(),
+                (Value::None, None) => {
+                    return Err(RuntimeError::ValueError(
+                        "called unwrapf() on None".to_string(),
+                    ));
+                }
+                (val, _) => val.clone(),
+            },
         };
 
         Ok(Some(result))
@@ -1261,6 +1288,8 @@ fn builtin_name(func: RuntimeBuiltin) -> &'static str {
         RuntimeBuiltin::Trimf => "trimf",
         RuntimeBuiltin::Keysf => "keysf",
         RuntimeBuiltin::Valuesf => "valuesf",
+        RuntimeBuiltin::Getf => "getf",
+        RuntimeBuiltin::Unwrapf => "unwrapf",
     }
 }
 

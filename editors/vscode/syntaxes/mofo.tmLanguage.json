@@ -25,7 +25,7 @@
     },
     "booleans": {
       "name": "constant.language.boolean.mofo",
-      "match": "\\b(True|False)\\b"
+      "match": "\\b(True|False|None)\\b"
     },
     "numbers": {
       "patterns": [
@@ -59,7 +59,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.mofo",
-          "match": "\\b(printf|inputf|typef|intf|floatf|strf|boolf|absf|powf|minf|maxf|rangef|assertf|lenf|keysf|valuesf|appendf|popf|sortf|splitf|joinf|trimf)\\b(?=\\s*\\()"
+          "match": "\\b(printf|inputf|typef|intf|floatf|strf|boolf|absf|powf|minf|maxf|rangef|assertf|lenf|keysf|valuesf|getf|unwrapf|appendf|popf|sortf|splitf|joinf|trimf)\\b(?=\\s*\\()"
         },
         {
           "name": "entity.name.function.mofo",
@@ -69,7 +69,7 @@
     },
     "types": {
       "name": "storage.type.mofo",
-      "match": "\\b(str|int|float|bool|type|list|dict)\\b"
+      "match": "\\b(str|int|float|bool|type|list|dict|Option)\\b"
     },
     "operators": {
       "patterns": [
