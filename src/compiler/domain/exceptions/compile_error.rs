@@ -46,6 +46,39 @@ impl CompileError {
             span,
         }
     }
+
+    /// Returns `(stage, error_type, span, raw_message)` for structured diagnostics.
+    pub fn diagnostic(&self) -> (&'static str, &'static str, Option<Span>, String) {
+        match self {
+            Self::SourceRead(msg) => ("io", "SourceReadError", None, msg.clone()),
+            Self::UnexpectedCharacter { ch, line, column } => (
+                "lex",
+                "UnexpectedCharacter",
+                Some(Span::new(*line, *column)),
+                format!("Unexpected character '{}'.", ch),
+            ),
+            Self::UnterminatedString { line, column } => (
+                "lex",
+                "UnterminatedString",
+                Some(Span::new(*line, *column)),
+                "Unterminated string literal.".to_string(),
+            ),
+            Self::IndentationError {
+                message,
+                line,
+                column,
+            } => (
+                "lex",
+                "IndentationError",
+                Some(Span::new(*line, *column)),
+                message.clone(),
+            ),
+            Self::ParseError { message, span } => ("parse", "ParseError", *span, message.clone()),
+            Self::TypeError { message, span } => {
+                ("typecheck", "TypeError", *span, message.clone())
+            }
+        }
+    }
 }
 
 impl fmt::Display for CompileError {

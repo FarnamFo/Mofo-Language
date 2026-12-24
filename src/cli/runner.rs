@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 
+use crate::cli::json::{format_check_ok, format_error, format_run_ok};
 use crate::cli::mapper::program_to_instructions;
+use crate::cli::test_runner::run_tests;
 use crate::compiler::adapters::wiring::build_compile_service::{
     build_compile_service, build_in_memory_compile_service,
 };
@@ -9,61 +11,154 @@ use crate::compiler::domain::exceptions::compile_error::CompileError;
 use crate::compiler::helpers::dtos::{CompileFileRequest, CompileSourceRequest};
 use crate::runtime::adapters::memory::output_writer::OutputBuffer;
 use crate::runtime::adapters::wiring::build_execution_service::{
-    build_buffered_execution_service_with_input, build_execution_service,
+    build_buffered_execution_service, build_buffered_execution_service_with_input,
+    build_execution_service,
 };
+use crate::runtime::domain::exceptions::runtime_error::RuntimeError;
 use crate::runtime::helpers::dtos::ExecuteProgramRequest;
 use crate::runtime::services::execution_service::ExecutionService;
-use crate::shared::errors::MofoError;
+use crate::shared::errors::{DiagnosticMeta, MofoError};
 
 pub const VERSION: &str = "Mofo Language 0.4.0";
 
-/// Driving CLI adapter: handles flags, launches REPL when no file is given, or runs a `.mofo` file.
+/// Driving CLI adapter: handles flags, launches REPL when no file is given, or runs commands.
 pub fn run_cli(args: &[String]) -> Result<(), MofoError> {
-    if args.len() == 1 {
+    let program_name = args.first().map(String::as_str).unwrap_or("mofo");
+    let json_mode = args.iter().skip(1).any(|arg| arg == "--json");
+    let positional: Vec<&str> = args
+        .iter()
+        .skip(1)
+        .map(String::as_str)
+        .filter(|arg| *arg != "--json")
+        .collect();
+
+    if positional.is_empty() {
+        if json_mode {
+            return emit_cli_json_error(
+                "repl",
+                None,
+                MofoError::CliUsage(
+                    "--json is not supported in interactive REPL mode.".to_string(),
+                ),
+            );
+        }
         return run_repl();
     }
 
-    if args.len() == 2 && (args[1] == "--version" || args[1] == "-V") {
+    if positional.len() == 1 && (positional[0] == "--version" || positional[0] == "-V") {
+        if json_mode {
+            println!("{{\"ok\":true,\"command\":\"version\",\"version\":\"{}\"}}", VERSION);
+            return Ok(());
+        }
         println!("{}", VERSION);
         return Ok(());
     }
 
-    if args.len() == 2 && (args[1] == "--help" || args[1] == "-h") {
-        let program_name = args.first().map(String::as_str).unwrap_or("mofo");
+    if positional.len() == 1 && (positional[0] == "--help" || positional[0] == "-h") {
+        if json_mode {
+            return emit_cli_json_error(
+                "help",
+                None,
+                MofoError::CliUsage("--json is not supported with --help.".to_string()),
+            );
+        }
         print_help(program_name);
         return Ok(());
     }
 
-    if args.len() == 3 && args[1] == "check" {
-        return run_check(&args[2]);
+    match positional.as_slice() {
+        ["check", filename] => run_check(filename, json_mode),
+        ["test"] => run_test_command(".", json_mode),
+        ["test", target] => run_test_command(target, json_mode),
+        [filename] if !filename.starts_with('-') => run_file(filename, json_mode),
+        _ => {
+            let err = MofoError::CliUsage(usage_string(program_name));
+            if json_mode {
+                let cmd = positional.first().copied().unwrap_or("cli");
+                return emit_cli_json_error(cmd, None, err);
+            }
+            Err(err)
+        }
     }
+}
 
-    if args.len() != 2 {
-        let program_name = args.first().map(String::as_str).unwrap_or("mofo");
-        return Err(MofoError::CliUsage(format!(
-            "Usage: {} [<filename.mofo> | check <filename.mofo> | --version | --help]",
-            program_name
-        )));
+fn usage_string(program_name: &str) -> String {
+    format!(
+        "Usage: {} [--json] [<filename.mofo> | check <filename.mofo> | test [path] | --version | --help]",
+        program_name
+    )
+}
+
+fn emit_cli_json_error(
+    command: &str,
+    file: Option<&str>,
+    err: MofoError,
+) -> Result<(), MofoError> {
+    println!("{}", format_error(command, file, &err.diagnostic()));
+    Err(MofoError::Reported)
+}
+
+fn run_file(filename: &str, json_mode: bool) -> Result<(), MofoError> {
+    if let Err(err) = validate_mofo_extension(filename) {
+        return if json_mode {
+            emit_cli_json_error("run", Some(filename), err)
+        } else {
+            Err(err)
+        };
     }
-
-    let filename = &args[1];
-    validate_mofo_extension(filename)?;
 
     let compile_service = build_compile_service();
-    let compiled = compile_service
+    let compiled = match compile_service
         .compile_file(CompileFileRequest {
-            path: filename.clone(),
+            path: filename.to_string(),
         })
-        .map_err(map_compile_error)?;
+        .map_err(compile_error_to_mofo)
+    {
+        Ok(res) => res,
+        Err(err) => {
+            return if json_mode {
+                emit_cli_json_error("run", Some(filename), err)
+            } else {
+                Err(err)
+            };
+        }
+    };
 
     let instructions = program_to_instructions(compiled.program);
+
+    if json_mode {
+        let (mut execution_service, output_buffer) = build_buffered_execution_service();
+        if let Err(err) = execution_service
+            .execute_program(ExecuteProgramRequest { instructions })
+            .map_err(runtime_error_to_mofo)
+        {
+            return emit_cli_json_error("run", Some(filename), err);
+        }
+        println!("{}", format_run_ok(filename, &output_buffer.lines()));
+        return Ok(());
+    }
+
     let mut execution_service = build_execution_service();
     execution_service
         .execute_program(ExecuteProgramRequest { instructions })
-        .map_err(|err| MofoError::Runtime(err.to_string()))?;
+        .map_err(runtime_error_to_mofo)?;
 
     println!("Execution completed.");
     Ok(())
+}
+
+fn run_test_command(target: &str, json_mode: bool) -> Result<(), MofoError> {
+    match run_tests(target, json_mode) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(MofoError::Reported),
+        Err(err) => {
+            if json_mode {
+                emit_cli_json_error("test", Some(target), err)
+            } else {
+                Err(err)
+            }
+        }
+    }
 }
 
 fn validate_mofo_extension(filename: &str) -> Result<(), MofoError> {
@@ -75,15 +170,34 @@ fn validate_mofo_extension(filename: &str) -> Result<(), MofoError> {
     Ok(())
 }
 
-fn run_check(filename: &str) -> Result<(), MofoError> {
-    validate_mofo_extension(filename)?;
+fn run_check(filename: &str, json_mode: bool) -> Result<(), MofoError> {
+    if let Err(err) = validate_mofo_extension(filename) {
+        return if json_mode {
+            emit_cli_json_error("check", Some(filename), err)
+        } else {
+            Err(err)
+        };
+    }
+
     let compile_service = build_compile_service();
-    compile_service
+    if let Err(err) = compile_service
         .compile_file(CompileFileRequest {
             path: filename.to_string(),
         })
-        .map_err(map_compile_error)?;
-    println!("Check passed.");
+        .map_err(compile_error_to_mofo)
+    {
+        return if json_mode {
+            emit_cli_json_error("check", Some(filename), err)
+        } else {
+            Err(err)
+        };
+    }
+
+    if json_mode {
+        println!("{}", format_check_ok(filename));
+    } else {
+        println!("Check passed.");
+    }
     Ok(())
 }
 
@@ -182,14 +296,14 @@ pub fn run_source_with_input(source: &str, inputs: Vec<String>) -> Result<Output
         .compile_source(CompileSourceRequest {
             source: source.to_string(),
         })
-        .map_err(map_compile_error)?;
+        .map_err(compile_error_to_mofo)?;
 
     let instructions = program_to_instructions(compiled.program);
     let (mut execution_service, output_buffer) =
         build_buffered_execution_service_with_input(inputs);
     execution_service
         .execute_program(ExecuteProgramRequest { instructions })
-        .map_err(|err| MofoError::Runtime(err.to_string()))?;
+        .map_err(runtime_error_to_mofo)?;
 
     Ok(output_buffer)
 }
@@ -212,7 +326,7 @@ fn eval_repl_chunk<E: Write>(
             }
         }
         Err(err) => {
-            let _ = writeln!(err_out, "{}", map_compile_error(err));
+            let _ = writeln!(err_out, "{}", compile_error_to_mofo(err));
         }
     }
 }
@@ -220,14 +334,18 @@ fn eval_repl_chunk<E: Write>(
 fn print_help(program_name: &str) {
     println!("{}", VERSION);
     println!("Usage:");
-    println!("  {}                  Start interactive REPL", program_name);
-    println!("  {} <file.mofo>      Run a .mofo source file", program_name);
+    println!("  {}                         Start interactive REPL", program_name);
+    println!("  {} [--json] <file.mofo>    Run a .mofo source file", program_name);
     println!(
-        "  {} check <file.mofo>  Type-check a .mofo file without running it",
+        "  {} [--json] check <file.mofo>  Type-check a .mofo file without running it",
         program_name
     );
-    println!("  {} --version, -V    Print version information", program_name);
-    println!("  {} --help, -h       Print this help message", program_name);
+    println!(
+        "  {} [--json] test [path]    Run all `def test_*():` functions",
+        program_name
+    );
+    println!("  {} --version, -V           Print version information", program_name);
+    println!("  {} --help, -h              Print this help message", program_name);
 }
 
 fn analyze_repl_buffer(buffer: &str) -> (i32, Option<char>) {
@@ -265,9 +383,36 @@ fn analyze_repl_buffer(buffer: &str) -> (i32, Option<char>) {
     (depth, last_char)
 }
 
-fn map_compile_error(err: CompileError) -> MofoError {
-    match err {
-        CompileError::SourceRead(msg) => MofoError::Io(msg),
-        other => MofoError::Compile(other.to_string()),
+pub(crate) fn compile_error_to_mofo(err: CompileError) -> MofoError {
+    if let CompileError::SourceRead(msg) = err {
+        return MofoError::Io(msg);
+    }
+    let display = err.to_string();
+    let (stage, error_type, span, detail) = err.diagnostic();
+    MofoError::Structured {
+        display,
+        meta: DiagnosticMeta {
+            stage,
+            error_type,
+            line: span.map(|s| s.line),
+            column: span.map(|s| s.column),
+            detail,
+        },
+    }
+}
+
+pub(crate) fn runtime_error_to_mofo(err: RuntimeError) -> MofoError {
+    let display = format!("Execution Error: {}", err);
+    let error_type = err.error_type();
+    let detail = err.to_string();
+    MofoError::Structured {
+        display,
+        meta: DiagnosticMeta {
+            stage: "runtime",
+            error_type,
+            line: None,
+            column: None,
+            detail,
+        },
     }
 }

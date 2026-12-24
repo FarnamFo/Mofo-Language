@@ -99,6 +99,8 @@ Supports multi-line blocks (`if`, `while`, `for`, `def`), bare expression evalua
 
 ### CLI Options
 - `mofo check <file.mofo>`: Lexes, parses, and statically type-checks a `.mofo` file without executing it.
+- `mofo test [path]`: Discovers `.mofo` files under `path` (default `.`) and runs every `def test_*():` function in an isolated sandbox.
+- `mofo --json <command>`: Emits machine-readable single-line JSON output (supported for `check`, `<file.mofo>`, `test`, and `--version`) with `ok`, `stage`, `error_type`, `line`, `column`, and `message`.
 - `--version`, `-V`: Displays the version of the Mofo language.
 - `--help`, `-h`: Displays usage and CLI options.
 

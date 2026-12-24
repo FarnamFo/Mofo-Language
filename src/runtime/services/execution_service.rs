@@ -120,6 +120,12 @@ impl ExecutionService {
         Ok(())
     }
 
+    /// Invokes a zero-argument user-defined function by name (used by `mofo test`).
+    pub fn invoke_function(&mut self, name: &str) -> Result<(), RuntimeError> {
+        self.call_user_function(name, &[])?;
+        Ok(())
+    }
+
     fn execute_block(
         &mut self,
         instructions: &[Instruction],

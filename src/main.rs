@@ -7,7 +7,9 @@ fn main() {
     let args: Vec<String> = env::args().collect();
 
     if let Err(err) = run_cli(&args) {
-        eprintln!("{}", err);
+        if !err.is_silent() {
+            eprintln!("{}", err);
+        }
         process::exit(err.exit_code());
     }
 }

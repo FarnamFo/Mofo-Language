@@ -69,6 +69,37 @@ pub enum RuntimeError {
     InputFailure(String),
 }
 
+impl RuntimeError {
+    /// Returns a canonical machine-readable error kind for structured diagnostics.
+    pub fn error_type(&self) -> &'static str {
+        match self {
+            Self::UndefinedVariable(_) => "UndefinedVariable",
+            Self::UndefinedFunction(_) => "UndefinedFunction",
+            Self::ArityMismatch { .. } => "ArityMismatch",
+            Self::UnsupportedType { .. } => "UnsupportedType",
+            Self::TypeMismatch { .. } => "TypeMismatch",
+            Self::ReturnTypeMismatch { .. } => "ReturnTypeMismatch",
+            Self::MissingReturnValue { .. } => "MissingReturnValue",
+            Self::UnexpectedReturnValue { .. } => "UnexpectedReturnValue",
+            Self::VoidFunctionUsedAsValue { .. } => "VoidFunctionUsedAsValue",
+            Self::InvalidOperatorTypes { .. } => "InvalidOperatorTypes",
+            Self::InvalidUnaryOperatorType { .. } => "InvalidUnaryOperatorType",
+            Self::InvalidArgumentType { .. } => "InvalidArgumentType",
+            Self::ControlFlow(_) => "SyntaxError",
+            Self::ValueError(_) => "ValueError",
+            Self::DivisionByZero => "ZeroDivisionError",
+            Self::ArithmeticOverflow(_) => "OverflowError",
+            Self::PreconditionError { .. } => "PreconditionError",
+            Self::PostconditionError { .. } => "PostconditionError",
+            Self::AssertionError(_) => "AssertionError",
+            Self::IndexError(_) => "IndexError",
+            Self::RecursionLimitExceeded => "RecursionError",
+            Self::OutputFailure(_) => "OutputFailure",
+            Self::InputFailure(_) => "InputFailure",
+        }
+    }
+}
+
 impl fmt::Display for RuntimeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

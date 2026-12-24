@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::io::{Cursor, Write};
 use std::process::{Command, Stdio};
 
+use mofo_language::cli::json::escape_json;
 use mofo_language::cli::mapper::program_to_instructions;
 use mofo_language::cli::runner::{run_repl_session, run_source_captured, run_source_with_input};
 use mofo_language::compiler::adapters::wiring::build_compile_service::build_in_memory_compile_service;
@@ -1317,4 +1318,166 @@ fn test_list_static_and_runtime_errors() {
         oob_str.to_string(),
         "Execution Error: IndexError: string index out of range"
     );
+}
+
+struct TempTestDir {
+    path: std::path::PathBuf,
+}
+
+impl TempTestDir {
+    fn new(name: &str) -> Self {
+        let unique = format!(
+            "mofo_test_{}_{}_{}",
+            name,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let path = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&path).expect("create temp test dir");
+        Self { path }
+    }
+
+    fn write(&self, rel_path: &str, content: &str) -> std::path::PathBuf {
+        let full = self.path.join(rel_path);
+        if let Some(parent) = full.parent() {
+            std::fs::create_dir_all(parent).expect("create parent dirs");
+        }
+        std::fs::write(&full, content).expect("write temp mofo file");
+        full
+    }
+}
+
+impl Drop for TempTestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+#[test]
+fn test_json_escape_handles_special_chars() {
+    assert_eq!(escape_json("a\"b\\c\nd\te"), "a\\\"b\\\\c\\nd\\te");
+}
+
+#[test]
+fn test_cli_test_runner_passes_with_isolation_and_discovery() {
+    let dir = TempTestDir::new("pass_suite");
+    dir.write(
+        "math_suite.mofo",
+        "counter: int = 0\n\ndef test_first():\n    counter += 1\n    assertf(counter == 1)\n\ndef test_second():\n    assertf(counter == 0)\n",
+    );
+    // Non-test helper script (even one reading stdin) must be compiled but never executed.
+    dir.write("nested/stdin_script.mofo", "name: str = inputf()\nprintf(name)\n");
+    dir.write(
+        "nested/list_suite.mofo",
+        "def test_lists():\n    xs: list[int] = [1, 2]\n    appendf(xs, 3)\n    assertf(lenf(xs) == 3)\n",
+    );
+
+    let output = Command::new(env!("CARGO_BIN_EXE_mofo"))
+        .arg("test")
+        .arg(&dir.path)
+        .output()
+        .expect("run mofo test");
+
+    assert!(output.status.success(), "mofo test should succeed: {:?}", output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("PASS "), "stdout missing PASS: {}", stdout);
+    assert!(
+        stdout.contains("Test summary: 3 passed, 0 failed, 3 total."),
+        "unexpected summary: {}",
+        stdout
+    );
+
+    let json_output = Command::new(env!("CARGO_BIN_EXE_mofo"))
+        .arg("--json")
+        .arg("test")
+        .arg(&dir.path)
+        .output()
+        .expect("run mofo --json test");
+
+    assert!(json_output.status.success());
+    assert!(json_output.stderr.is_empty());
+    let json_stdout = String::from_utf8_lossy(&json_output.stdout);
+    assert!(json_stdout.contains("\"ok\":true"));
+    assert!(json_stdout.contains("\"command\":\"test\""));
+    assert!(json_stdout.contains("\"summary\":{\"total\":3,\"passed\":3,\"failed\":0}"));
+    assert!(json_stdout.contains("\"name\":\"test_first\",\"passed\":true,\"error\":null"));
+}
+
+#[test]
+fn test_cli_test_runner_reports_failures_and_signature_errors() {
+    let dir = TempTestDir::new("fail_suite");
+    let test_file = dir.write(
+        "failing.mofo",
+        "def double(x: int) -> int:\n    requires x > 0\n    return x * 2\n\ndef test_ok():\n    assertf(double(3) == 6)\n\ndef test_contract_fail():\n    printf(double(0))\n\ndef test_bad_sig(x: int):\n    assertf(x > 0)\n",
+    );
+
+    let output = Command::new(env!("CARGO_BIN_EXE_mofo"))
+        .arg("test")
+        .arg("--json")
+        .arg(&test_file)
+        .output()
+        .expect("run failing mofo test");
+
+    assert!(!output.status.success(), "mofo test must exit non-zero on failure");
+    assert!(output.stderr.is_empty(), "json mode must not write stderr");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("\"ok\":false"));
+    assert!(stdout.contains("\"summary\":{\"total\":3,\"passed\":1,\"failed\":2}"));
+    assert!(stdout.contains("\"error_type\":\"PreconditionError\""));
+    assert!(stdout.contains("\"error_type\":\"InvalidTestSignature\""));
+}
+
+#[test]
+fn test_cli_json_check_and_run_diagnostics() {
+    let dir = TempTestDir::new("json_diag");
+    let good_file = dir.write("good.mofo", "x: int = 2 + 3\nprintf(x)\n");
+    let type_err_file = dir.write("type_err.mofo", "x: int = \"bad\"\n");
+    let runtime_err_file = dir.write("runtime_err.mofo", "assertf(1 == 2, \"boom\")\n");
+
+    let check_ok = Command::new(env!("CARGO_BIN_EXE_mofo"))
+        .arg("--json")
+        .arg("check")
+        .arg(&good_file)
+        .output()
+        .expect("run --json check");
+    assert!(check_ok.status.success());
+    assert!(String::from_utf8_lossy(&check_ok.stdout).contains("\"ok\":true,\"command\":\"check\""));
+
+    let check_fail = Command::new(env!("CARGO_BIN_EXE_mofo"))
+        .arg("check")
+        .arg("--json")
+        .arg(&type_err_file)
+        .output()
+        .expect("run check --json fail");
+    assert!(!check_fail.status.success());
+    assert!(check_fail.stderr.is_empty());
+    let check_fail_out = String::from_utf8_lossy(&check_fail.stdout);
+    assert!(check_fail_out.contains("\"ok\":false,\"command\":\"check\""));
+    assert!(check_fail_out.contains("\"stage\":\"typecheck\""));
+    assert!(check_fail_out.contains("\"error_type\":\"TypeError\""));
+    assert!(check_fail_out.contains("\"line\":1,\"column\":"));
+
+    let run_ok = Command::new(env!("CARGO_BIN_EXE_mofo"))
+        .arg("--json")
+        .arg(&good_file)
+        .output()
+        .expect("run --json file");
+    assert!(run_ok.status.success());
+    assert!(String::from_utf8_lossy(&run_ok.stdout).contains("\"ok\":true,\"command\":\"run\""));
+    assert!(String::from_utf8_lossy(&run_ok.stdout).contains("\"output\":[\"5\"]"));
+
+    let run_fail = Command::new(env!("CARGO_BIN_EXE_mofo"))
+        .arg("--json")
+        .arg(&runtime_err_file)
+        .output()
+        .expect("run --json runtime fail");
+    assert!(!run_fail.status.success());
+    assert!(run_fail.stderr.is_empty());
+    let run_fail_out = String::from_utf8_lossy(&run_fail.stdout);
+    assert!(run_fail_out.contains("\"ok\":false,\"command\":\"run\""));
+    assert!(run_fail_out.contains("\"stage\":\"runtime\""));
+    assert!(run_fail_out.contains("\"error_type\":\"AssertionError\""));
 }
