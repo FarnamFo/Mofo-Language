@@ -49,7 +49,7 @@ During `mofo check` (before execution), `TypeCheckerService` enforces:
 
 ```mofo
 assertf(1 + 1 == 2)
-assertf(q == 3, "division invariant failed")
+assertf(6 // 2 == 3, "division invariant failed")
 ```
 
 > **Important:** Parentheses are required around `assertf(...)`. Bare `assert cond` is not supported.

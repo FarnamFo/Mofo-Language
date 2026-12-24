@@ -1543,3 +1543,125 @@ fn test_static_contract_and_constant_bounds_checks() {
         run_source_captured("printf([10, 20][-2])").expect("valid constant negative index passes");
     assert_eq!(valid_literal_neg, vec!["10"]);
 }
+
+fn collect_markdown_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .expect("read docs dir")
+        .map(|e| e.expect("dir entry").path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect_markdown_files(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("md") {
+            out.push(path);
+        }
+    }
+}
+
+fn extract_mofo_blocks(markdown: &str) -> Vec<(usize, String)> {
+    let mut blocks = Vec::new();
+    let mut in_block = false;
+    let mut start_line = 0;
+    let mut current = String::new();
+
+    for (idx, line) in markdown.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if !in_block {
+            if trimmed == "```mofo" {
+                in_block = true;
+                start_line = idx + 1;
+                current.clear();
+            }
+        } else if trimmed == "```" {
+            blocks.push((start_line, current.clone()));
+            in_block = false;
+        } else {
+            current.push_str(line);
+            current.push('\n');
+        }
+    }
+    blocks
+}
+
+#[test]
+fn test_docs_summary_llms_txt_and_mofo_examples_compile() {
+    use mofo_language::cli::test_runner::run_tests;
+    use mofo_language::compiler::helpers::dtos::CompileSourceRequest;
+
+    assert!(std::path::Path::new("AGENTS.md").is_file());
+    assert!(std::path::Path::new("skills/mofo-language/SKILL.md").is_file());
+    assert!(std::path::Path::new("book.toml").is_file());
+    assert!(!std::path::Path::new("examples").exists());
+
+    // 1. Every link in docs/SUMMARY.md must exist on disk.
+    let summary = std::fs::read_to_string("docs/SUMMARY.md").expect("read docs/SUMMARY.md");
+    let mut linked_pages = 0usize;
+    for line in summary.lines() {
+        if let (Some(open), Some(close)) = (line.find("]("), line.rfind(')')) {
+            let target = &line[open + 2..close];
+            if target.ends_with(".md") {
+                let page_path = std::path::Path::new("docs").join(target);
+                assert!(
+                    page_path.is_file(),
+                    "docs/SUMMARY.md links missing page: {}",
+                    page_path.display()
+                );
+                linked_pages += 1;
+            }
+        }
+    }
+    assert!(linked_pages >= 17, "expected all docs chapters in SUMMARY.md");
+
+    // 2. Every ```mofo code block in docs/ must pass Lexer + Parser + TypeChecker.
+    let compile_service = build_in_memory_compile_service(HashMap::new());
+    let mut md_files = Vec::new();
+    collect_markdown_files(std::path::Path::new("docs"), &mut md_files);
+    let mut checked_blocks = 0usize;
+    let test_dir = TempTestDir::new("docs_snippets");
+
+    for md_path in md_files {
+        let content = std::fs::read_to_string(&md_path).expect("read markdown file");
+        for (start_line, snippet) in extract_mofo_blocks(&content) {
+            compile_service
+                .compile_source(CompileSourceRequest {
+                    source: snippet.clone(),
+                })
+                .unwrap_or_else(|err| {
+                    panic!(
+                        "Doc example failed compile check at {}:{}: {}",
+                        md_path.display(),
+                        start_line,
+                        err
+                    )
+                });
+            checked_blocks += 1;
+
+            if snippet.contains("def test_") {
+                let rel = format!("doc_{}.mofo", checked_blocks);
+                let file_path = test_dir.write(&rel, &snippet);
+                assert!(
+                    run_tests(file_path.to_str().unwrap(), false)
+                        .expect("run doc def test_* suite"),
+                    "Doc test block failed at {}:{}",
+                    md_path.display(),
+                    start_line
+                );
+            }
+        }
+    }
+    assert!(
+        checked_blocks >= 24,
+        "expected >= 24 verified ```mofo blocks in docs/, found {}",
+        checked_blocks
+    );
+
+    // 3. llms.txt MIN_EXAMPLE must compile and pass `mofo test`.
+    let llms = std::fs::read_to_string("llms.txt").expect("read llms.txt");
+    let min_example = llms
+        .split("## MIN_EXAMPLE\n")
+        .nth(1)
+        .expect("llms.txt must contain ## MIN_EXAMPLE");
+    let min_path = test_dir.write("llms_min.mofo", min_example);
+    assert!(run_tests(min_path.to_str().unwrap(), false).expect("run llms.txt MIN_EXAMPLE"));
+}

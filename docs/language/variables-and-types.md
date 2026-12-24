@@ -27,7 +27,7 @@ printf(greeting)
 
 Syntax:
 
-```mofo
+```text
 variable_name: type = value
 ```
 
