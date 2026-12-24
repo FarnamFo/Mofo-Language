@@ -8,6 +8,8 @@ pub enum StatementKind {
     If,
     While,
     ForRange,
+    FunctionDef,
+    Return,
     Break,
     Continue,
     Pass,

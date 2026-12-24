@@ -1,8 +1,9 @@
 use crate::compiler::domain::entities::ast::{
-    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, Program, UnaryOp,
+    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, Parameter, Program, UnaryOp,
 };
 use crate::runtime::domain::entities::instruction::{
-    EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeUnaryOp,
+    EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeParam,
+    RuntimeUnaryOp,
 };
 
 /// Maps compiled AST statements into runtime instructions across context boundaries.
@@ -55,6 +56,18 @@ fn map_statement(node: ASTNode) -> Instruction {
             args: args.into_iter().map(map_expression).collect(),
             body: body.into_iter().map(map_statement).collect(),
         },
+        ASTNode::FunctionDef {
+            name,
+            params,
+            return_type,
+            body,
+        } => Instruction::FunctionDef {
+            name,
+            params: params.into_iter().map(map_param).collect(),
+            return_type,
+            body: body.into_iter().map(map_statement).collect(),
+        },
+        ASTNode::Return(expr) => Instruction::Return(expr.map(map_expression)),
         ASTNode::Break => Instruction::Break,
         ASTNode::Continue => Instruction::Continue,
         ASTNode::Pass => Instruction::Pass,
@@ -88,6 +101,17 @@ fn map_expression(expr: Expression) -> EvalExpr {
             func: map_builtin(func),
             args: args.into_iter().map(map_expression).collect(),
         },
+        Expression::FunctionCall { name, args } => EvalExpr::FunctionCall {
+            name,
+            args: args.into_iter().map(map_expression).collect(),
+        },
+    }
+}
+
+fn map_param(param: Parameter) -> RuntimeParam {
+    RuntimeParam {
+        name: param.name,
+        var_type: param.var_type,
     }
 }
 

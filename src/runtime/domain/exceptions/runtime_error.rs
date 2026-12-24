@@ -6,6 +6,12 @@ use crate::shared::enums::DataType;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeError {
     UndefinedVariable(String),
+    UndefinedFunction(String),
+    ArityMismatch {
+        name: String,
+        expected: usize,
+        actual: usize,
+    },
     UnsupportedType {
         name: String,
         var_type: String,
@@ -15,6 +21,22 @@ pub enum RuntimeError {
         expected: DataType,
         actual: DataType,
     },
+    ReturnTypeMismatch {
+        name: String,
+        expected: DataType,
+        actual: DataType,
+    },
+    MissingReturnValue {
+        name: String,
+        expected: DataType,
+    },
+    UnexpectedReturnValue {
+        name: String,
+    },
+    VoidFunctionUsedAsValue {
+        name: String,
+    },
+    RecursionLimitExceeded,
     InvalidOperatorTypes {
         op: &'static str,
         left: DataType,
@@ -41,6 +63,16 @@ impl fmt::Display for RuntimeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UndefinedVariable(name) => write!(f, "Undefined variable: {}", name),
+            Self::UndefinedFunction(name) => write!(f, "Unknown function '{}'.", name),
+            Self::ArityMismatch {
+                name,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "{}() expected {} argument(s), got {}.",
+                name, expected, actual
+            ),
             Self::UnsupportedType { name, var_type } => {
                 write!(f, "Unsupported type '{}' for variable '{}'.", var_type, name)
             }
@@ -53,6 +85,31 @@ impl fmt::Display for RuntimeError {
                 "Type mismatch for variable '{}': expected '{}', got '{}'.",
                 name, expected, actual
             ),
+            Self::ReturnTypeMismatch {
+                name,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "Return type mismatch in {}(): expected '{}', got '{}'.",
+                name, expected, actual
+            ),
+            Self::MissingReturnValue { name, expected } => write!(
+                f,
+                "{}() exited without returning a value of type '{}'.",
+                name, expected
+            ),
+            Self::UnexpectedReturnValue { name } => write!(
+                f,
+                "{}() does not declare a return type and cannot return a value.",
+                name
+            ),
+            Self::VoidFunctionUsedAsValue { name } => {
+                write!(f, "Function '{}()' does not return a value.", name)
+            }
+            Self::RecursionLimitExceeded => {
+                write!(f, "RecursionError: maximum recursion depth exceeded")
+            }
             Self::InvalidOperatorTypes { op, left, right } => write!(
                 f,
                 "Unsupported operand type(s) for '{}': '{}' and '{}'.",

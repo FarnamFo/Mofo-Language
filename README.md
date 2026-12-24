@@ -167,6 +167,18 @@ sudo dpkg -i mofo_0.2.0_amd64.deb
   for i in rangef(1, 4):
       printf(i)
   ```
+- **Functions (`def` / `return`)**:
+  Supports typed parameters, optional `-> return_type`, void procedures, local scopes, and recursion.
+  ```mofo
+  def add(a: int, b: int) -> int:
+      return a + b
+
+  def greet(name: str):
+      printf("Hello, " + name)
+
+  greet("Mofo")
+  printf(add(2, 3))
+  ```
 - **Printing (`printf`)**:
   ```mofo
   printf(expression)

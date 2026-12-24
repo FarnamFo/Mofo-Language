@@ -1,5 +1,5 @@
 use crate::compiler::domain::entities::ast::{
-    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, Program, UnaryOp,
+    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, Parameter, Program, UnaryOp,
 };
 use crate::compiler::domain::entities::token::{Span, SpannedToken, Token};
 use crate::compiler::domain::exceptions::compile_error::CompileError;
@@ -36,6 +36,7 @@ struct ParseCursor<'a> {
     spans: &'a [Option<Span>],
     position: usize,
     loop_depth: usize,
+    function_depth: usize,
 }
 
 impl<'a> ParseCursor<'a> {
@@ -45,6 +46,7 @@ impl<'a> ParseCursor<'a> {
             spans,
             position: 0,
             loop_depth: 0,
+            function_depth: 0,
         }
     }
 
@@ -117,6 +119,8 @@ impl<'a> ParseCursor<'a> {
             Some(Token::KeywordIf) => self.parse_if_statement(),
             Some(Token::KeywordWhile) => self.parse_while_statement(),
             Some(Token::KeywordFor) => self.parse_for_statement(),
+            Some(Token::KeywordDef) => self.parse_function_def(),
+            Some(Token::KeywordReturn) => self.parse_return_statement(),
             Some(Token::KeywordBreak) => {
                 if self.loop_depth == 0 {
                     return Err(self.error("'break' outside loop."));
@@ -260,6 +264,91 @@ impl<'a> ParseCursor<'a> {
             args,
             body: body_res?,
         })
+    }
+
+    fn parse_function_def(&mut self) -> Result<ASTNode, CompileError> {
+        self.consume(); // 'def'
+        let Some(Token::Identifier(name)) = self.current_token() else {
+            return Err(self.error("Expected function name after 'def'."));
+        };
+        let fn_name = name.clone();
+        self.consume();
+
+        self.expect(&Token::ParenOpen, "Expected '(' after function name.")?;
+        let mut params = Vec::new();
+        if self.current_token() != Some(&Token::ParenClose) {
+            loop {
+                let Some(Token::Identifier(param_name)) = self.current_token() else {
+                    return Err(self.error("Expected parameter name."));
+                };
+                let p_name = param_name.clone();
+                self.consume();
+
+                self.expect(
+                    &Token::Colon,
+                    &format!("Expected ':' after parameter '{}'.", p_name),
+                )?;
+
+                let Some(Token::Type(p_type)) = self.current_token() else {
+                    return Err(self.error("Expected parameter type after ':'."));
+                };
+                let param_type = p_type.clone();
+                self.consume();
+
+                params.push(Parameter {
+                    name: p_name,
+                    var_type: param_type,
+                });
+
+                if self.current_token() == Some(&Token::Comma) {
+                    self.consume();
+                } else {
+                    break;
+                }
+            }
+        }
+        self.expect(&Token::ParenClose, "Expected ')' after function parameters.")?;
+
+        let return_type = if self.current_token() == Some(&Token::Arrow) {
+            self.consume();
+            let Some(Token::Type(ret_type)) = self.current_token() else {
+                return Err(self.error("Expected return type after '->'."));
+            };
+            let rt = ret_type.clone();
+            self.consume();
+            Some(rt)
+        } else {
+            None
+        };
+
+        let saved_loop_depth = self.loop_depth;
+        self.loop_depth = 0;
+        self.function_depth += 1;
+        let body_res = self.parse_block();
+        self.function_depth -= 1;
+        self.loop_depth = saved_loop_depth;
+
+        Ok(ASTNode::FunctionDef {
+            name: fn_name,
+            params,
+            return_type,
+            body: body_res?,
+        })
+    }
+
+    fn parse_return_statement(&mut self) -> Result<ASTNode, CompileError> {
+        if self.function_depth == 0 {
+            return Err(self.error("'return' outside function."));
+        }
+        self.consume(); // 'return'
+
+        let expr = match self.current_token() {
+            Some(Token::Newline | Token::Dedent | Token::Eof) | None => None,
+            _ => Some(self.parse_expression()?),
+        };
+
+        self.consume_statement_end()?;
+        Ok(ASTNode::Return(expr))
     }
 
     fn parse_print_statement(&mut self) -> Result<ASTNode, CompileError> {
@@ -569,7 +658,7 @@ impl<'a> ParseCursor<'a> {
                 let ident = name.clone();
                 self.consume();
                 if self.current_token() == Some(&Token::ParenOpen) {
-                    self.parse_builtin_call(&ident, call_span)
+                    self.parse_call(&ident, call_span)
                 } else {
                     Ok(Expression::Variable(ident))
                 }
@@ -580,28 +669,29 @@ impl<'a> ParseCursor<'a> {
         }
     }
 
-    fn parse_builtin_call(
+    fn parse_call(
         &mut self,
         name: &str,
         call_span: Option<Span>,
     ) -> Result<Expression, CompileError> {
-        let Some(func) = BuiltinFn::from_name(name) else {
-            return Err(CompileError::parse(
-                format!("Unknown function '{}'.", name),
-                call_span,
-            ));
-        };
-
         self.consume(); // '('
         let args = self.parse_argument_list()?;
-        self.expect(
-            &Token::ParenClose,
-            &format!("Expected ')' after {} argument.", func.as_str()),
-        )?;
+        let close_msg = if let Some(func) = BuiltinFn::from_name(name) {
+            format!("Expected ')' after {} argument.", func.as_str())
+        } else {
+            format!("Expected ')' after {}() arguments.", name)
+        };
+        self.expect(&Token::ParenClose, &close_msg)?;
 
-        Self::validate_arity(func, args.len(), call_span)?;
-
-        Ok(Expression::BuiltinCall { func, args })
+        if let Some(func) = BuiltinFn::from_name(name) {
+            Self::validate_arity(func, args.len(), call_span)?;
+            Ok(Expression::BuiltinCall { func, args })
+        } else {
+            Ok(Expression::FunctionCall {
+                name: name.to_string(),
+                args,
+            })
+        }
     }
 
     fn validate_arity(

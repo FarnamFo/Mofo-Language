@@ -43,7 +43,7 @@
       "patterns": [
         {
           "name": "keyword.control.mofo",
-          "match": "\\b(if|elif|else|while|for|in|break|continue|pass)\\b"
+          "match": "\\b(if|elif|else|while|for|in|break|continue|pass|def|return)\\b"
         },
         {
           "name": "keyword.operator.logical.mofo",
@@ -52,8 +52,16 @@
       ]
     },
     "builtins": {
-      "name": "support.function.builtin.mofo",
-      "match": "\\b(printf|inputf|typef|intf|floatf|strf|boolf|absf|powf|minf|maxf|rangef)\\b(?=\\s*\\()"
+      "patterns": [
+        {
+          "name": "support.function.builtin.mofo",
+          "match": "\\b(printf|inputf|typef|intf|floatf|strf|boolf|absf|powf|minf|maxf|rangef)\\b(?=\\s*\\()"
+        },
+        {
+          "name": "entity.name.function.mofo",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b(?=\\s*\\()"
+        }
+      ]
     },
     "types": {
       "name": "storage.type.mofo",
@@ -68,6 +76,10 @@
         {
           "name": "keyword.operator.assignment.mofo",
           "match": "\\*\\*=|//=|[+\\-*/%]?="
+        },
+        {
+          "name": "punctuation.separator.return-type.mofo",
+          "match": "->"
         },
         {
           "name": "keyword.operator.arithmetic.mofo",

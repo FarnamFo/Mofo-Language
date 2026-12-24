@@ -1,8 +1,10 @@
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::str::FromStr;
 
 use crate::runtime::domain::entities::instruction::{
-    EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeUnaryOp,
+    EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeParam,
+    RuntimeUnaryOp,
 };
 use crate::runtime::domain::entities::variable::{Value, VariableRecord};
 use crate::runtime::domain::enums::ExecutionStatus;
@@ -13,11 +15,21 @@ use crate::runtime::ports::output_writer::OutputWriter;
 use crate::runtime::ports::symbol_repository::SymbolRepository;
 use crate::shared::enums::DataType;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+const MAX_RECURSION_DEPTH: usize = 128;
+
+#[derive(Debug, Clone, PartialEq)]
 enum StepOutcome {
     Next,
     Break,
     Continue,
+    Return(Option<Value>),
+}
+
+#[derive(Debug, Clone)]
+struct FunctionRecord {
+    params: Vec<(String, DataType)>,
+    return_type: Option<DataType>,
+    body: Vec<Instruction>,
 }
 
 /// Application service executing runtime instructions against injected ports.
@@ -25,6 +37,8 @@ pub struct ExecutionService {
     symbols: Box<dyn SymbolRepository>,
     output: Box<dyn OutputWriter>,
     input: Box<dyn InputReader>,
+    functions: HashMap<String, FunctionRecord>,
+    call_depth: usize,
 }
 
 impl ExecutionService {
@@ -37,6 +51,8 @@ impl ExecutionService {
             symbols,
             output,
             input,
+            functions: HashMap::new(),
+            call_depth: 0,
         }
     }
 
@@ -87,6 +103,10 @@ impl ExecutionService {
             Instruction::Print(expr) => {
                 let value = self.evaluate(expr)?;
                 self.output.write_line(&value.to_string())?;
+                Ok(StepOutcome::Next)
+            }
+            Instruction::Evaluate(EvalExpr::FunctionCall { name, args }) => {
+                self.call_user_function(name, args)?;
                 Ok(StepOutcome::Next)
             }
             Instruction::Evaluate(expr) => {
@@ -143,11 +163,13 @@ impl ExecutionService {
                     });
                 }
 
-                self.symbols.save(VariableRecord {
+                if !self.symbols.update_existing(VariableRecord {
                     name: name.clone(),
                     data_type: existing.data_type,
                     value: new_value,
-                });
+                }) {
+                    return Err(RuntimeError::UndefinedVariable(name.clone()));
+                }
                 Ok(StepOutcome::Next)
             }
             Instruction::If {
@@ -169,6 +191,7 @@ impl ExecutionService {
                     match self.execute_block(body, true)? {
                         StepOutcome::Break => break,
                         StepOutcome::Continue | StepOutcome::Next => {}
+                        ret @ StepOutcome::Return(_) => return Ok(ret),
                     }
                 }
                 Ok(StepOutcome::Next)
@@ -178,6 +201,19 @@ impl ExecutionService {
                 args,
                 body,
             } => self.execute_for_range(var_name, args, body),
+            Instruction::FunctionDef {
+                name,
+                params,
+                return_type,
+                body,
+            } => self.register_function(name, params, return_type.as_deref(), body),
+            Instruction::Return(expr) => {
+                let value = match expr {
+                    Some(e) => Some(self.evaluate(e)?),
+                    None => None,
+                };
+                Ok(StepOutcome::Return(value))
+            }
             Instruction::Break => {
                 if !in_loop {
                     return Err(RuntimeError::ControlFlow(
@@ -249,11 +285,125 @@ impl ExecutionService {
             match self.execute_block(body, true)? {
                 StepOutcome::Break => break,
                 StepOutcome::Continue | StepOutcome::Next => {}
+                ret @ StepOutcome::Return(_) => return Ok(ret),
             }
             current += step;
         }
 
         Ok(StepOutcome::Next)
+    }
+
+    fn register_function(
+        &mut self,
+        name: &str,
+        params: &[RuntimeParam],
+        return_type: Option<&str>,
+        body: &[Instruction],
+    ) -> Result<StepOutcome, RuntimeError> {
+        let mut parsed_params = Vec::with_capacity(params.len());
+        for param in params {
+            let dt = DataType::from_str(&param.var_type).map_err(|_| {
+                RuntimeError::UnsupportedType {
+                    name: param.name.clone(),
+                    var_type: param.var_type.clone(),
+                }
+            })?;
+            parsed_params.push((param.name.clone(), dt));
+        }
+
+        let parsed_return = match return_type {
+            Some(rt) => Some(DataType::from_str(rt).map_err(|_| {
+                RuntimeError::UnsupportedType {
+                    name: name.to_string(),
+                    var_type: rt.to_string(),
+                }
+            })?),
+            None => None,
+        };
+
+        self.functions.insert(
+            name.to_string(),
+            FunctionRecord {
+                params: parsed_params,
+                return_type: parsed_return,
+                body: body.to_vec(),
+            },
+        );
+        Ok(StepOutcome::Next)
+    }
+
+    fn call_user_function(
+        &mut self,
+        name: &str,
+        arg_exprs: &[EvalExpr],
+    ) -> Result<Option<Value>, RuntimeError> {
+        let func = self
+            .functions
+            .get(name)
+            .cloned()
+            .ok_or_else(|| RuntimeError::UndefinedFunction(name.to_string()))?;
+
+        if arg_exprs.len() != func.params.len() {
+            return Err(RuntimeError::ArityMismatch {
+                name: name.to_string(),
+                expected: func.params.len(),
+                actual: arg_exprs.len(),
+            });
+        }
+
+        if self.call_depth >= MAX_RECURSION_DEPTH {
+            return Err(RuntimeError::RecursionLimitExceeded);
+        }
+
+        let mut evaluated_args = Vec::with_capacity(arg_exprs.len());
+        for (expr, (param_name, expected_type)) in arg_exprs.iter().zip(func.params.iter()) {
+            let val = self.evaluate(expr)?;
+            if val.data_type() != *expected_type {
+                return Err(RuntimeError::TypeMismatch {
+                    name: param_name.clone(),
+                    expected: *expected_type,
+                    actual: val.data_type(),
+                });
+            }
+            evaluated_args.push((param_name.clone(), *expected_type, val));
+        }
+
+        self.call_depth += 1;
+        self.symbols.push_scope();
+
+        for (param_name, param_type, val) in evaluated_args {
+            self.symbols.save(VariableRecord {
+                name: param_name,
+                data_type: param_type,
+                value: val,
+            });
+        }
+
+        let outcome = self.execute_block(&func.body, false);
+        self.symbols.pop_scope();
+        self.call_depth -= 1;
+
+        let step = outcome?;
+        match (func.return_type, step) {
+            (Some(expected), StepOutcome::Return(Some(val))) => {
+                if val.data_type() != expected {
+                    return Err(RuntimeError::ReturnTypeMismatch {
+                        name: name.to_string(),
+                        expected,
+                        actual: val.data_type(),
+                    });
+                }
+                Ok(Some(val))
+            }
+            (Some(expected), _) => Err(RuntimeError::MissingReturnValue {
+                name: name.to_string(),
+                expected,
+            }),
+            (None, StepOutcome::Return(Some(_))) => Err(RuntimeError::UnexpectedReturnValue {
+                name: name.to_string(),
+            }),
+            (None, _) => Ok(None),
+        }
     }
 
     fn evaluate(&mut self, expr: &EvalExpr) -> Result<Value, RuntimeError> {
@@ -319,6 +469,9 @@ impl ExecutionService {
                 Ok(Value::Bool(true))
             }
             EvalExpr::BuiltinCall { func, args } => self.evaluate_builtin(*func, args),
+            EvalExpr::FunctionCall { name, args } => self
+                .call_user_function(name, args)?
+                .ok_or_else(|| RuntimeError::VoidFunctionUsedAsValue { name: name.clone() }),
         }
     }
 

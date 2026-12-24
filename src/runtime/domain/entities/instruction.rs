@@ -46,6 +46,13 @@ pub enum RuntimeBuiltin {
     Maxf,
 }
 
+/// Typed parameter in a runtime function definition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeParam {
+    pub name: String,
+    pub var_type: String,
+}
+
 /// Executable runtime instructions decoupled from compiler AST types.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Instruction {
@@ -74,6 +81,13 @@ pub enum Instruction {
         args: Vec<EvalExpr>,
         body: Vec<Instruction>,
     },
+    FunctionDef {
+        name: String,
+        params: Vec<RuntimeParam>,
+        return_type: Option<String>,
+        body: Vec<Instruction>,
+    },
+    Return(Option<EvalExpr>),
     Break,
     Continue,
     Pass,
@@ -102,6 +116,10 @@ pub enum EvalExpr {
     },
     BuiltinCall {
         func: RuntimeBuiltin,
+        args: Vec<EvalExpr>,
+    },
+    FunctionCall {
+        name: String,
         args: Vec<EvalExpr>,
     },
 }

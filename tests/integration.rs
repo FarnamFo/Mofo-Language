@@ -818,3 +818,128 @@ printf(-7.5 % 2.0)";
         .expect_err("malformed float literal must fail");
     assert!(bad_dot.to_string().contains("Lexing Error at 1:15:"));
 }
+
+#[test]
+fn test_user_defined_functions_recursion_and_scoping() {
+    let source = "\
+x: int = 100
+
+def add(a: int, b: int) -> int:
+    res: int = a + b
+    return res
+
+def greet(name: str):
+    printf(\"Hi, \" + name)
+    return
+
+def shadow_test(val: int) -> int:
+    x: int = val * 2
+    return x
+
+def find_first_even(limit: int) -> int:
+    for i in rangef(1, limit):
+        if i % 2 == 0:
+            return i
+    return -1
+
+def fib(n: int) -> int:
+    if n <= 1:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+greet(\"Mofo\")
+printf(add(7, 8))
+printf(shadow_test(5))
+printf(x)
+printf(find_first_even(5))
+printf(find_first_even(2))
+printf(fib(7))";
+
+    let output = run_source_captured(source).expect("functions should execute");
+    assert_eq!(output, vec!["Hi, Mofo", "15", "10", "100", "2", "-1", "13"]);
+}
+
+#[test]
+fn test_user_function_global_mutation_and_isolation() {
+    let source = "\
+counter: int = 0
+
+def inc(step: int):
+    counter += step
+
+def outer() -> int:
+    secret: int = 42
+    return inner()
+
+def inner() -> int:
+    return secret
+
+inc(3)
+inc(4)
+printf(counter)
+printf(outer())";
+
+    // Verify global mutation works before calling outer()->inner() lexical isolation test
+    let ok_source = "\
+counter: int = 0
+def inc(step: int):
+    counter += step
+inc(3)
+inc(4)
+printf(counter)";
+    let ok_out = run_source_captured(ok_source).expect("global mutation should succeed");
+    assert_eq!(ok_out, vec!["7"]);
+
+    // Verify inner() cannot access outer()'s local `secret` (lexical, not dynamic scope)
+    let iso_err = run_source_captured(source)
+        .expect_err("inner() must not see outer() local variables");
+    assert_eq!(
+        iso_err.to_string(),
+        "Execution Error: Undefined variable: secret"
+    );
+}
+
+#[test]
+fn test_user_function_error_cases() {
+    let arity = run_source_captured("def f(a: int, b: int) -> int:\n    return a + b\nprintf(f(1))")
+        .expect_err("wrong arity must fail");
+    assert!(arity.to_string().contains("f() expected 2 argument(s), got 1."));
+
+    let param_type = run_source_captured("def f(a: int) -> int:\n    return a\nprintf(f(\"x\"))")
+        .expect_err("wrong param type must fail");
+    assert!(param_type
+        .to_string()
+        .contains("Type mismatch for variable 'a': expected 'int', got 'str'."));
+
+    let ret_type = run_source_captured("def f() -> int:\n    return \"bad\"\nprintf(f())")
+        .expect_err("wrong return type must fail");
+    assert!(ret_type
+        .to_string()
+        .contains("Return type mismatch in f(): expected 'int', got 'str'."));
+
+    let missing_ret = run_source_captured("def f() -> int:\n    pass\nprintf(f())")
+        .expect_err("missing return on typed function must fail");
+    assert!(missing_ret
+        .to_string()
+        .contains("f() exited without returning a value of type 'int'."));
+
+    let void_val = run_source_captured("def p():\n    return 1\np()")
+        .expect_err("returning value from void function must fail");
+    assert!(void_val
+        .to_string()
+        .contains("p() does not declare a return type and cannot return a value."));
+
+    let void_expr = run_source_captured("def p():\n    pass\nx: int = p()")
+        .expect_err("using void function as expression must fail");
+    assert!(void_expr
+        .to_string()
+        .contains("Function 'p()' does not return a value."));
+
+    let ret_outside = run_source_captured("return 1")
+        .expect_err("return outside function must fail");
+    assert!(ret_outside.to_string().contains("'return' outside function"));
+
+    let rec_limit = run_source_captured("def inf():\n    inf()\ninf()")
+        .expect_err("infinite recursion must fail cleanly");
+    assert!(rec_limit.to_string().contains("RecursionError"));
+}

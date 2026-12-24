@@ -80,6 +80,13 @@ impl BuiltinFn {
     }
 }
 
+/// Typed parameter in a function definition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parameter {
+    pub name: String,
+    pub var_type: String,
+}
+
 /// Top-level and block AST statements produced by the parser.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ASTNode {
@@ -108,6 +115,13 @@ pub enum ASTNode {
         args: Vec<Expression>,
         body: Vec<ASTNode>,
     },
+    FunctionDef {
+        name: String,
+        params: Vec<Parameter>,
+        return_type: Option<String>,
+        body: Vec<ASTNode>,
+    },
+    Return(Option<Expression>),
     Break,
     Continue,
     Pass,
@@ -136,6 +150,10 @@ pub enum Expression {
     },
     BuiltinCall {
         func: BuiltinFn,
+        args: Vec<Expression>,
+    },
+    FunctionCall {
+        name: String,
         args: Vec<Expression>,
     },
 }

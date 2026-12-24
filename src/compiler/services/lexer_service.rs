@@ -282,7 +282,9 @@ impl<'a> LexCursor<'a> {
                 }
                 '-' => {
                     self.advance(ch);
-                    if self.consume_if('=') {
+                    if self.consume_if('>') {
+                        Token::Arrow
+                    } else if self.consume_if('=') {
                         Token::MinusAssign
                     } else {
                         Token::Minus
@@ -496,6 +498,8 @@ impl<'a> LexCursor<'a> {
             "break" => Token::KeywordBreak,
             "continue" => Token::KeywordContinue,
             "pass" => Token::KeywordPass,
+            "def" => Token::KeywordDef,
+            "return" => Token::KeywordReturn,
             "True" => Token::BoolLiteral(true),
             "False" => Token::BoolLiteral(false),
             _ if DataType::from_str(word).is_ok() => Token::Type(word.to_string()),
