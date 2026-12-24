@@ -1665,3 +1665,150 @@ fn test_docs_summary_llms_txt_and_mofo_examples_compile() {
     let min_path = test_dir.write("llms_min.mofo", min_example);
     assert!(run_tests(min_path.to_str().unwrap(), false).expect("run llms.txt MIN_EXAMPLE"));
 }
+
+#[test]
+fn test_slicing_and_membership_operators() {
+    let source = "\
+nums: list[int] = [10, 20, 30, 40, 50]
+printf(nums[1:4])
+printf(nums[:2])
+printf(nums[3:])
+printf(nums[::-1])
+printf(nums[-4:-1])
+copy: list[int] = nums[:]
+appendf(copy, 99)
+printf(lenf(nums))
+printf(lenf(copy))
+
+word: str = \"MofoLang\"
+printf(word[0:4])
+printf(word[4:])
+printf(word[::-1])
+
+printf(\"fo\" in \"mofo\")
+printf(\"xyz\" not in \"mofo\")
+printf(30 in nums)
+printf(99 not in nums)
+floats: list[float] = [1.0, 2.5]
+printf(1 in floats)
+printf(2 in nums == True)";
+
+    let output = run_source_captured(source).expect("slicing and membership should pass");
+    assert_eq!(
+        output,
+        vec![
+            "[20, 30, 40]",
+            "[10, 20]",
+            "[40, 50]",
+            "[50, 40, 30, 20, 10]",
+            "[20, 30, 40]",
+            "5",
+            "6",
+            "Mofo",
+            "Lang",
+            "gnaLofoM",
+            "True",
+            "True",
+            "True",
+            "True",
+            "True",
+            "False",
+        ]
+    );
+}
+
+#[test]
+fn test_popf_sortf_splitf_joinf_and_trimf() {
+    let source = "\
+nums: list[int] = [30, 10, 40, 20]
+sortf(nums)
+printf(nums)
+printf(popf(nums))
+printf(popf(nums, 0))
+printf(nums)
+
+words: list[str] = splitf(\"  banana   apple  cherry  \")
+sortf(words)
+printf(joinf(\"-\", words))
+
+csv: list[str] = splitf(trimf(\"  x,y,z  \"), \",\")
+printf(csv)
+printf(trimf(\" \t hello \n\"))";
+
+    let output = run_source_captured(source).expect("collection & string builtins should pass");
+    assert_eq!(
+        output,
+        vec![
+            "[10, 20, 30, 40]",
+            "40",
+            "10",
+            "[20, 30]",
+            "apple-banana-cherry",
+            "['x', 'y', 'z']",
+            "hello",
+        ]
+    );
+}
+
+#[test]
+fn test_milestone14_static_and_runtime_errors() {
+    let zero_slice_static = run_source_captured("xs: list[int] = [1, 2]\nprintf(xs[::0])")
+        .expect_err("static slice step 0 must fail check");
+    assert!(zero_slice_static
+        .to_string()
+        .contains("Slice step cannot be zero."));
+
+    let zero_slice_dyn =
+        run_source_captured("step: int = 0\nxs: list[int] = [1, 2]\nprintf(xs[::step])")
+            .expect_err("dynamic slice step 0 must fail at runtime");
+    assert!(zero_slice_dyn
+        .to_string()
+        .contains("slice step cannot be zero"));
+
+    let bad_slice_idx = run_source_captured("xs: list[int] = [1, 2]\nprintf(xs[\"0\":1])")
+        .expect_err("non-int slice bound must fail typecheck");
+    assert!(bad_slice_idx
+        .to_string()
+        .contains("Slice indices must be 'int', got 'str'."));
+
+    let bad_in_str = run_source_captured("printf(1 in \"123\")")
+        .expect_err("int in str must fail typecheck");
+    assert!(bad_in_str
+        .to_string()
+        .contains("'in <str>' requires string as left operand, not 'int'."));
+
+    let bad_in_rhs = run_source_captured("printf(1 in 123)")
+        .expect_err("non-iterable in rhs must fail typecheck");
+    assert!(bad_in_rhs
+        .to_string()
+        .contains("Argument of type 'int' is not iterable for 'in'."));
+
+    let bad_sort_nested = run_source_captured("m: list[list[int]] = [[1]]\nsortf(m)")
+        .expect_err("sorting nested list must fail typecheck");
+    assert!(bad_sort_nested
+        .to_string()
+        .contains("Cannot sort list of element type 'list[int]'."));
+
+    let sort_as_val = run_source_captured("xs: list[int] = [1]\ny: int = sortf(xs)")
+        .expect_err("sortf used as value must fail typecheck");
+    assert!(sort_as_val
+        .to_string()
+        .contains("Function 'sortf()' does not return a value."));
+
+    let pop_empty = run_source_captured("xs: list[int] = []\nprintf(popf(xs))")
+        .expect_err("popf on empty list must fail at runtime");
+    assert_eq!(pop_empty.to_string(), "Execution Error: IndexError: pop from empty list");
+
+    let split_empty_sep = run_source_captured("printf(splitf(\"a,b\", \"\"))")
+        .expect_err("splitf with empty sep must fail at runtime");
+    assert_eq!(
+        split_empty_sep.to_string(),
+        "Execution Error: ValueError: empty separator"
+    );
+
+    let bad_join = run_source_captured("nums: list[int] = [1, 2]\nprintf(joinf(\",\", nums))")
+        .expect_err("joinf on list[int] must fail typecheck");
+    assert!(bad_join
+        .to_string()
+        .contains("Invalid argument type for joinf(): expected 'list[str]', got 'list[int]'."));
+}

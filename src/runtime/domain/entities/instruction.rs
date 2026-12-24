@@ -29,6 +29,8 @@ pub enum RuntimeCompareOp {
     Le,
     Gt,
     Ge,
+    In,
+    NotIn,
 }
 
 /// Built-in value-returning functions evaluated at runtime.
@@ -46,6 +48,11 @@ pub enum RuntimeBuiltin {
     Maxf,
     Lenf,
     Appendf,
+    Popf,
+    Sortf,
+    Splitf,
+    Joinf,
+    Trimf,
 }
 
 /// Typed parameter in a runtime function definition.
@@ -130,6 +137,12 @@ pub enum EvalExpr {
     Index {
         target: Box<EvalExpr>,
         index: Box<EvalExpr>,
+    },
+    Slice {
+        target: Box<EvalExpr>,
+        start: Option<Box<EvalExpr>>,
+        end: Option<Box<EvalExpr>>,
+        step: Option<Box<EvalExpr>>,
     },
     Unary {
         op: RuntimeUnaryOp,

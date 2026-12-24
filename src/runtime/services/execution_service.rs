@@ -166,10 +166,10 @@ impl ExecutionService {
                 Ok(StepOutcome::Next)
             }
             Instruction::Evaluate(EvalExpr::BuiltinCall {
-                func: RuntimeBuiltin::Appendf,
+                func: func @ (RuntimeBuiltin::Appendf | RuntimeBuiltin::Sortf),
                 args,
             }) => {
-                self.evaluate_builtin(RuntimeBuiltin::Appendf, args)?;
+                self.evaluate_builtin(*func, args)?;
                 Ok(StepOutcome::Next)
             }
             Instruction::Evaluate(expr) => {
@@ -648,6 +648,54 @@ impl ExecutionService {
                     }),
                 }
             }
+            EvalExpr::Slice {
+                target,
+                start,
+                end,
+                step,
+            } => {
+                let target_val = self.evaluate(target)?;
+                let start_val = match start {
+                    Some(e) => {
+                        let v = self.evaluate(e)?;
+                        Some(expect_int("slice", &v)?)
+                    }
+                    None => None,
+                };
+                let end_val = match end {
+                    Some(e) => {
+                        let v = self.evaluate(e)?;
+                        Some(expect_int("slice", &v)?)
+                    }
+                    None => None,
+                };
+                let step_val = match step {
+                    Some(e) => {
+                        let v = self.evaluate(e)?;
+                        expect_int("slice", &v)?
+                    }
+                    None => 1,
+                };
+                match target_val {
+                    Value::List(list) => {
+                        let guard = list.items.lock().expect("list lock poisoned");
+                        let indices = compute_slice_indices(guard.len(), start_val, end_val, step_val)?;
+                        let sliced = indices.into_iter().map(|i| guard[i].clone()).collect();
+                        Ok(Value::List(ListData::new(list.elem_type.clone(), sliced)))
+                    }
+                    Value::Str(s) => {
+                        let chars: Vec<char> = s.chars().collect();
+                        let indices = compute_slice_indices(chars.len(), start_val, end_val, step_val)?;
+                        let sliced: String = indices.into_iter().map(|i| chars[i]).collect();
+                        Ok(Value::Str(sliced))
+                    }
+                    other => Err(RuntimeError::InvalidArgumentType {
+                        func: "slice",
+                        expected: "list or str",
+                        actual: other.data_type(),
+                    }),
+                }
+            }
             EvalExpr::Unary {
                 op: RuntimeUnaryOp::Not,
                 operand,
@@ -820,6 +868,106 @@ impl ExecutionService {
                 list.items.lock().expect("list lock poisoned").push(val);
                 return Ok(None);
             }
+            RuntimeBuiltin::Popf => {
+                let Value::List(list) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "popf",
+                        expected: "list",
+                        actual: args[0].data_type(),
+                    });
+                };
+                let mut guard = list.items.lock().expect("list lock poisoned");
+                if guard.is_empty() {
+                    return Err(RuntimeError::IndexError("pop from empty list".to_string()));
+                }
+                let pos = if let Some(idx_val) = args.get(1) {
+                    let idx = expect_int("popf", idx_val)?;
+                    resolve_index(idx, guard.len(), "pop")?
+                } else {
+                    guard.len() - 1
+                };
+                guard.remove(pos)
+            }
+            RuntimeBuiltin::Sortf => {
+                let Value::List(list) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "sortf",
+                        expected: "list",
+                        actual: args[0].data_type(),
+                    });
+                };
+                let mut guard = list.items.lock().expect("list lock poisoned");
+                guard.sort_by(value_sort_cmp);
+                return Ok(None);
+            }
+            RuntimeBuiltin::Splitf => {
+                let Value::Str(s) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "splitf",
+                        expected: "str",
+                        actual: args[0].data_type(),
+                    });
+                };
+                let parts: Vec<Value> = if let Some(sep_val) = args.get(1) {
+                    let Value::Str(sep) = sep_val else {
+                        return Err(RuntimeError::InvalidArgumentType {
+                            func: "splitf",
+                            expected: "str",
+                            actual: sep_val.data_type(),
+                        });
+                    };
+                    if sep.is_empty() {
+                        return Err(RuntimeError::ValueError("empty separator".to_string()));
+                    }
+                    s.split(sep.as_str())
+                        .map(|part| Value::Str(part.to_string()))
+                        .collect()
+                } else {
+                    s.split_whitespace()
+                        .map(|part| Value::Str(part.to_string()))
+                        .collect()
+                };
+                Value::List(ListData::new(Some(DataType::Str), parts))
+            }
+            RuntimeBuiltin::Joinf => {
+                let Value::Str(sep) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "joinf",
+                        expected: "str",
+                        actual: args[0].data_type(),
+                    });
+                };
+                let Value::List(list) = &args[1] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "joinf",
+                        expected: "list[str]",
+                        actual: args[1].data_type(),
+                    });
+                };
+                let guard = list.items.lock().expect("list lock poisoned");
+                let mut strings = Vec::with_capacity(guard.len());
+                for item in guard.iter() {
+                    let Value::Str(part) = item else {
+                        return Err(RuntimeError::InvalidArgumentType {
+                            func: "joinf",
+                            expected: "list[str]",
+                            actual: item.data_type(),
+                        });
+                    };
+                    strings.push(part.as_str());
+                }
+                Value::Str(strings.join(sep.as_str()))
+            }
+            RuntimeBuiltin::Trimf => {
+                let Value::Str(s) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "trimf",
+                        expected: "str",
+                        actual: args[0].data_type(),
+                    });
+                };
+                Value::Str(s.trim().to_string())
+            }
         };
 
         Ok(Some(result))
@@ -959,6 +1107,95 @@ fn builtin_name(func: RuntimeBuiltin) -> &'static str {
         RuntimeBuiltin::Maxf => "maxf",
         RuntimeBuiltin::Lenf => "lenf",
         RuntimeBuiltin::Appendf => "appendf",
+        RuntimeBuiltin::Popf => "popf",
+        RuntimeBuiltin::Sortf => "sortf",
+        RuntimeBuiltin::Splitf => "splitf",
+        RuntimeBuiltin::Joinf => "joinf",
+        RuntimeBuiltin::Trimf => "trimf",
+    }
+}
+
+fn compute_slice_indices(
+    len: usize,
+    start: Option<i64>,
+    end: Option<i64>,
+    step: i64,
+) -> Result<Vec<usize>, RuntimeError> {
+    if step == 0 {
+        return Err(RuntimeError::ValueError(
+            "slice step cannot be zero".to_string(),
+        ));
+    }
+
+    let n = len as i128;
+    let step_i = i128::from(step);
+    let mut indices = Vec::new();
+
+    if step_i > 0 {
+        let s = match start {
+            Some(v) => {
+                let mut x = i128::from(v);
+                if x < 0 {
+                    x += n;
+                }
+                x.clamp(0, n)
+            }
+            None => 0,
+        };
+        let e = match end {
+            Some(v) => {
+                let mut x = i128::from(v);
+                if x < 0 {
+                    x += n;
+                }
+                x.clamp(0, n)
+            }
+            None => n,
+        };
+        let mut i = s;
+        while i < e {
+            indices.push(i as usize);
+            i += step_i;
+        }
+    } else {
+        let s = match start {
+            Some(v) => {
+                let mut x = i128::from(v);
+                if x < 0 {
+                    x += n;
+                }
+                x.clamp(-1, n - 1)
+            }
+            None => n - 1,
+        };
+        let e = match end {
+            Some(v) => {
+                let mut x = i128::from(v);
+                if x < 0 {
+                    x += n;
+                }
+                x.clamp(-1, n - 1)
+            }
+            None => -1,
+        };
+        let mut i = s;
+        while i > e {
+            indices.push(i as usize);
+            i += step_i;
+        }
+    }
+
+    Ok(indices)
+}
+
+fn value_sort_cmp(a: &Value, b: &Value) -> Ordering {
+    if let Some(ord) = numeric_cmp(a, b) {
+        return ord;
+    }
+    match (a, b) {
+        (Value::Str(x), Value::Str(y)) => x.cmp(y),
+        (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+        _ => Ordering::Equal,
     }
 }
 
@@ -1001,6 +1238,35 @@ fn numeric_cmp(lhs: &Value, rhs: &Value) -> Option<Ordering> {
 }
 
 fn compare_values(op: RuntimeCompareOp, lhs: &Value, rhs: &Value) -> Result<bool, RuntimeError> {
+    if matches!(op, RuntimeCompareOp::In | RuntimeCompareOp::NotIn) {
+        let contained = match (lhs, rhs) {
+            (Value::Str(sub), Value::Str(haystack)) => haystack.contains(sub.as_str()),
+            (needle, Value::List(list)) => {
+                let guard = list.items.lock().expect("list lock poisoned");
+                let mut found = false;
+                for item in guard.iter() {
+                    if compare_values(RuntimeCompareOp::Eq, needle, item)? {
+                        found = true;
+                        break;
+                    }
+                }
+                found
+            }
+            _ => {
+                return Err(RuntimeError::InvalidOperatorTypes {
+                    op: compare_op_symbol(op),
+                    left: lhs.data_type(),
+                    right: rhs.data_type(),
+                });
+            }
+        };
+        return Ok(if op == RuntimeCompareOp::In {
+            contained
+        } else {
+            !contained
+        });
+    }
+
     match op {
         RuntimeCompareOp::Eq => {
             if let Some(ord) = numeric_cmp(lhs, rhs) {
@@ -1026,7 +1292,7 @@ fn compare_values(op: RuntimeCompareOp, lhs: &Value, rhs: &Value) -> Result<bool
             RuntimeCompareOp::Le => ord != Ordering::Greater,
             RuntimeCompareOp::Gt => ord == Ordering::Greater,
             RuntimeCompareOp::Ge => ord != Ordering::Less,
-            RuntimeCompareOp::Eq | RuntimeCompareOp::Ne => unreachable!(),
+            _ => unreachable!(),
         });
     }
 
@@ -1052,7 +1318,7 @@ fn compare_values(op: RuntimeCompareOp, lhs: &Value, rhs: &Value) -> Result<bool
         RuntimeCompareOp::Le => ord != Ordering::Greater,
         RuntimeCompareOp::Gt => ord == Ordering::Greater,
         RuntimeCompareOp::Ge => ord != Ordering::Less,
-        RuntimeCompareOp::Eq | RuntimeCompareOp::Ne => unreachable!(),
+        _ => unreachable!(),
     })
 }
 
@@ -1064,6 +1330,8 @@ fn compare_op_symbol(op: RuntimeCompareOp) -> &'static str {
         RuntimeCompareOp::Le => "<=",
         RuntimeCompareOp::Gt => ">",
         RuntimeCompareOp::Ge => ">=",
+        RuntimeCompareOp::In => "in",
+        RuntimeCompareOp::NotIn => "not in",
     }
 }
 

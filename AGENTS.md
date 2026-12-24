@@ -35,9 +35,9 @@ items[-1] += 10
 
 ### Operators & Comparisons
 - Arithmetic: `+`, `-`, `*`, `/` (always produces `float`), `//` (floor div), `%` (floor mod), `**` (power), unary `+` / `-`
-- Comparisons (chained Python-style supported): `==`, `!=`, `<`, `<=`, `>`, `>=`
+- Comparisons (chained Python-style supported): `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`
 - Logical (short-circuiting): `and`, `or`, `not`
-- Indexing: `xs[i]` and `s[i]` support negative indices; `str` is immutable (`s[0] = "x"` is a type error).
+- Indexing & slicing: `xs[i]` and `s[i]` support negative indices; `xs[start:end[:step]]` and `s[start:end[:step]]` slice `list[T]` and `str`; `str` is immutable (`s[0] = "x"` is a type error).
 
 ### Control Flow (Spaces Only — No Tabs)
 - `if <cond>:` / `elif <cond>:` / `else:`
@@ -81,15 +81,20 @@ Contract rules:
 | `minf(a, ...)` / `maxf(a, ...)` | Minimum / maximum across 2+ args (or a list) |
 | `lenf(x) -> int` | Length of `str` or `list[T]` |
 | `appendf(items, val)` | Appends `val` to mutable `list[T]` in place (statement) |
+| `popf(items[, idx]) -> T` | Removes and returns item at `idx` (default `-1`) |
+| `sortf(items)` | Sorts `list[int \| float \| str \| bool]` in place (statement) |
+| `splitf(s[, sep]) -> list[str]` | Splits `str` on whitespace or `sep` |
+| `joinf(sep, items) -> str` | Joins `list[str]` elements using `sep` |
+| `trimf(s) -> str` | Strips leading and trailing whitespace |
 | `rangef(stop \| start, stop[, step])` | Integer range iterator in `for ... in rangef(...)` |
 
 ### Common Python Pitfalls to Avoid (Unsupported in Mofo)
 - Do **NOT** omit `: type` on initial variable declarations (`x = 1` fails to parse).
-- Do **NOT** use Python names without `f`: use `printf`, `inputf`, `typef`, `intf`, `floatf`, `strf`, `boolf`, `absf`, `powf`, `minf`, `maxf`, `lenf`, `appendf`, `rangef`, and `assertf(...)`.
+- Do **NOT** use Python names without `f`: use `printf`, `inputf`, `typef`, `intf`, `floatf`, `strf`, `boolf`, `absf`, `powf`, `minf`, `maxf`, `lenf`, `appendf`, `popf`, `sortf`, `splitf`, `joinf`, `trimf`, `rangef`, and `assertf(...)`.
 - Do **NOT** use bare `assert cond` — always write `assertf(cond)` or `assertf(cond, "msg")`.
 - Do **NOT** call methods like `items.append(x)` — use `appendf(items, x)`.
 - Do **NOT** use tabs for indentation — use 4 spaces per block.
-- Unsupported syntax: `import`, `class`, `dict` (`{}`), `tuple`, slicing (`xs[1:3]`), list comprehensions, `lambda`, f-strings (`f"{x}"`), `try`/`except`, default parameter values.
+- Unsupported syntax: `import`, `class`, `dict` (`{}`), `tuple`, list comprehensions, `lambda`, f-strings (`f"{x}"`), `try`/`except`, default parameter values.
 
 ---
 

@@ -70,6 +70,30 @@ Returns the number of Unicode characters in a `str` or elements in a `list[T]`.
 ### `appendf(items, val)` *(statement)*
 Appends `val` to the end of `items: list[T]` in place. `val` must match element type `T`.
 
+### `popf(items[, idx]) -> T`
+Removes and returns the element at `idx` (defaults to `-1`, the last element) from `items: list[T]`. Raises `IndexError` on an empty list or out-of-range index.
+
+### `sortf(items)` *(statement)*
+Sorts `items: list[T]` in ascending order in place (`T` must be `int`, `float`, `str`, or `bool`).
+
+### `splitf(s[, sep]) -> list[str]`
+Splits `s: str` on arbitrary whitespace when `sep` is omitted, or by exact `sep: str` when provided (raising `ValueError` if `sep == ""`).
+
+### `joinf(sep, items) -> str`
+Joins `items: list[str]` into a single `str` separated by `sep: str`.
+
+### `trimf(s) -> str`
+Returns `s: str` with leading and trailing whitespace removed.
+
+```mofo
+raw: str = "  alpha, beta ,gamma  "
+cleaned: str = trimf(raw)
+parts: list[str] = splitf(cleaned, ",")
+sortf(parts)
+joined: str = joinf("|", parts)
+printf(joined)
+```
+
 ### `rangef(stop)` / `rangef(start, stop[, step])`
 Integer range iterator used in `for var in rangef(...):`. `step` defaults to `1` and must not be `0`.
 

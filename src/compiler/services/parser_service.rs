@@ -702,6 +702,11 @@ impl<'a> ParseCursor<'a> {
                 Some(Token::LessEqual) => CompareOp::Le,
                 Some(Token::Greater) => CompareOp::Gt,
                 Some(Token::GreaterEqual) => CompareOp::Ge,
+                Some(Token::KeywordIn) => CompareOp::In,
+                Some(Token::KeywordNot) if self.peek_token(1) == Some(&Token::KeywordIn) => {
+                    self.consume();
+                    CompareOp::NotIn
+                }
                 _ => break,
             };
             self.consume();
@@ -838,18 +843,65 @@ impl<'a> ParseCursor<'a> {
         while self.current_token() == Some(&Token::BracketOpen) {
             let span = expr.span;
             self.consume(); // '['
-            let index = self.parse_expression()?;
-            self.expect(&Token::BracketClose, "Expected ']' after index.")?;
-            expr = Spanned::new(
-                Expression::Index {
-                    target: Box::new(expr),
-                    index: Box::new(index),
-                },
-                span,
-            );
+            expr = self.parse_subscript(expr, span)?;
         }
 
         Ok(expr)
+    }
+
+    fn parse_subscript(
+        &mut self,
+        target: Spanned<Expression>,
+        span: Option<Span>,
+    ) -> Result<Spanned<Expression>, CompileError> {
+        let start = if self.current_token() == Some(&Token::Colon) {
+            None
+        } else {
+            let first = self.parse_expression()?;
+            if self.current_token() != Some(&Token::Colon) {
+                self.expect(&Token::BracketClose, "Expected ']' after index.")?;
+                return Ok(Spanned::new(
+                    Expression::Index {
+                        target: Box::new(target),
+                        index: Box::new(first),
+                    },
+                    span,
+                ));
+            }
+            Some(Box::new(first))
+        };
+
+        self.consume(); // ':'
+        let end = if matches!(
+            self.current_token(),
+            Some(Token::Colon | Token::BracketClose)
+        ) {
+            None
+        } else {
+            Some(Box::new(self.parse_expression()?))
+        };
+
+        let step = if self.current_token() == Some(&Token::Colon) {
+            self.consume();
+            if self.current_token() == Some(&Token::BracketClose) {
+                None
+            } else {
+                Some(Box::new(self.parse_expression()?))
+            }
+        } else {
+            None
+        };
+
+        self.expect(&Token::BracketClose, "Expected ']' after slice.")?;
+        Ok(Spanned::new(
+            Expression::Slice {
+                target: Box::new(target),
+                start,
+                end,
+                step,
+            },
+            span,
+        ))
     }
 
     fn parse_primary(&mut self) -> Result<Spanned<Expression>, CompileError> {
@@ -963,9 +1015,14 @@ impl<'a> ParseCursor<'a> {
             | BuiltinFn::Floatf
             | BuiltinFn::Strf
             | BuiltinFn::Boolf => count <= 1,
-            BuiltinFn::Typef | BuiltinFn::Absf | BuiltinFn::Lenf => count == 1,
+            BuiltinFn::Typef
+            | BuiltinFn::Absf
+            | BuiltinFn::Lenf
+            | BuiltinFn::Sortf
+            | BuiltinFn::Trimf => count == 1,
+            BuiltinFn::Popf | BuiltinFn::Splitf => count == 1 || count == 2,
             BuiltinFn::Powf => count == 2 || count == 3,
-            BuiltinFn::Appendf => count == 2,
+            BuiltinFn::Appendf | BuiltinFn::Joinf => count == 2,
             BuiltinFn::Minf | BuiltinFn::Maxf => count >= 1,
         };
 
@@ -979,9 +1036,14 @@ impl<'a> ParseCursor<'a> {
             | BuiltinFn::Floatf
             | BuiltinFn::Strf
             | BuiltinFn::Boolf => "0 or 1",
-            BuiltinFn::Typef | BuiltinFn::Absf | BuiltinFn::Lenf => "1",
+            BuiltinFn::Typef
+            | BuiltinFn::Absf
+            | BuiltinFn::Lenf
+            | BuiltinFn::Sortf
+            | BuiltinFn::Trimf => "1",
+            BuiltinFn::Popf | BuiltinFn::Splitf => "1 or 2",
             BuiltinFn::Powf => "2 or 3",
-            BuiltinFn::Appendf => "2",
+            BuiltinFn::Appendf | BuiltinFn::Joinf => "2",
             BuiltinFn::Minf | BuiltinFn::Maxf => "at least 1",
         };
 

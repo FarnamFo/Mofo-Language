@@ -16,8 +16,10 @@ matrix: list[list[int]] = [[1, 2], [3, 4]]
 ## Indexing, Mutation & Built-ins
 
 - Read elements with `xs[i]` (supports negative indices like `xs[-1]`).
+- Slice lists and strings with `xs[start:end]` or `xs[start:end:step]` (all bounds optional, e.g. `xs[::-1]`).
 - Mutate elements with `xs[i] = val` or compound assignment `xs[i] += val`.
-- Append elements in place with `appendf(xs, val)` (statement).
+- Append elements with `appendf(xs, val)`, remove and return with `popf(xs[, idx])`, and sort in place with `sortf(xs)` (statement).
+- Check membership with `x in xs` and `x not in xs`.
 - Measure length with `lenf(xs) -> int`.
 - Concatenate two lists of the same type with `+`.
 
@@ -26,19 +28,26 @@ def get_at(items: list[int], idx: int) -> int:
     requires idx >= 0 and idx < lenf(items)
     return items[idx]
 
-nums: list[int] = [10, 20, 30]
+nums: list[int] = [30, 10, 20]
 appendf(nums, 40)
 nums[0] += 5
 
-printf(nums)               # [15, 20, 30, 40]
-printf(get_at(nums, 2))    # 30
-printf(nums[-1])           # 40
+printf(nums)               # [35, 10, 20, 40]
+printf(get_at(nums, 2))    # 20
+printf(nums[1:3])          # [10, 20]
+printf(nums[::-1])         # [40, 20, 10, 35]
+printf(20 in nums)         # True
+
+sortf(nums)
+last: int = popf(nums)
+printf(nums)               # [10, 20, 35]
+printf(last)               # 40
 printf(typef(nums))        # <class 'list'>
 
 total: int = 0
 for n in nums:
     total += n
-printf(total)              # 105
+printf(total)              # 65
 ```
 
 ## Shared Reference Semantics

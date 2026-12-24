@@ -595,6 +595,43 @@ impl TypeEnv {
                     )),
                 }
             }
+            Expression::Slice {
+                target,
+                start,
+                end,
+                step,
+            } => {
+                let target_type = self.require_value(target, None)?;
+                for bound in [start.as_deref(), end.as_deref(), step.as_deref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    let bt = self.require_value(bound, Some(&DataType::Int))?;
+                    if !bt.matches_expected(&DataType::Int) {
+                        return Err(CompileError::type_error(
+                            format!("Slice indices must be 'int', got '{}'.", bt.label()),
+                            bound.span.or(expr.span),
+                        ));
+                    }
+                }
+                if let Some(step_expr) = step {
+                    if matches!(eval_const_expr(step_expr), Some(ConstVal::Int(0))) {
+                        return Err(CompileError::type_error(
+                            "Slice step cannot be zero.",
+                            step_expr.span.or(expr.span),
+                        ));
+                    }
+                }
+                match &target_type {
+                    ExprType::Exact(DataType::List(_) | DataType::Str) | ExprType::Dynamic => {
+                        Ok(Some(target_type))
+                    }
+                    other => Err(CompileError::type_error(
+                        format!("'{}' object is not subscriptable.", other.label()),
+                        target.span.or(expr.span),
+                    )),
+                }
+            }
             Expression::Unary { op, operand } => {
                 let inner = self.require_value(operand, None)?;
                 match op {
@@ -769,6 +806,28 @@ impl TypeEnv {
             return Ok(None);
         }
 
+        if func == BuiltinFn::Sortf {
+            let target_type = self.require_value(&args[0], None)?;
+            match target_type {
+                ExprType::Exact(DataType::List(inner)) => match *inner {
+                    DataType::Int | DataType::Float | DataType::Str | DataType::Bool => Ok(()),
+                    other => Err(CompileError::type_error(
+                        format!("Cannot sort list of element type '{}'.", other),
+                        args[0].span.or(span),
+                    )),
+                },
+                ExprType::Dynamic => Ok(()),
+                other => Err(CompileError::type_error(
+                    format!(
+                        "Invalid argument type for sortf(): expected 'list[T]', got '{}'.",
+                        other.label()
+                    ),
+                    args[0].span.or(span),
+                )),
+            }?;
+            return Ok(None);
+        }
+
         let mut arg_types = Vec::with_capacity(args.len());
         for arg in args {
             arg_types.push(self.require_value(arg, None)?);
@@ -895,7 +954,91 @@ impl TypeEnv {
                     ExprType::Exact(DataType::Int)
                 }
             }
-            BuiltinFn::Appendf => unreachable!("handled above"),
+            BuiltinFn::Popf => {
+                let elem_type = match &arg_types[0] {
+                    ExprType::Exact(DataType::List(inner)) => ExprType::Exact((**inner).clone()),
+                    ExprType::Dynamic => ExprType::Dynamic,
+                    other => {
+                        return Err(CompileError::type_error(
+                            format!(
+                                "Invalid argument type for popf(): expected 'list[T]', got '{}'.",
+                                other.label()
+                            ),
+                            args[0].span.or(span),
+                        ));
+                    }
+                };
+                if let Some(idx_t) = arg_types.get(1) {
+                    if !idx_t.matches_expected(&DataType::Int) {
+                        return Err(CompileError::type_error(
+                            format!(
+                                "Invalid argument type for popf(): expected 'int', got '{}'.",
+                                idx_t.label()
+                            ),
+                            args[1].span.or(span),
+                        ));
+                    }
+                }
+                elem_type
+            }
+            BuiltinFn::Splitf => {
+                if !arg_types[0].matches_expected(&DataType::Str) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for splitf(): expected 'str', got '{}'.",
+                            arg_types[0].label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+                if let Some(sep_t) = arg_types.get(1) {
+                    if !sep_t.matches_expected(&DataType::Str) {
+                        return Err(CompileError::type_error(
+                            format!(
+                                "Invalid argument type for splitf(): expected 'str', got '{}'.",
+                                sep_t.label()
+                            ),
+                            args[1].span.or(span),
+                        ));
+                    }
+                }
+                ExprType::Exact(DataType::List(Box::new(DataType::Str)))
+            }
+            BuiltinFn::Joinf => {
+                if !arg_types[0].matches_expected(&DataType::Str) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for joinf(): expected 'str', got '{}'.",
+                            arg_types[0].label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+                let expected_items = DataType::List(Box::new(DataType::Str));
+                if !arg_types[1].matches_expected(&expected_items) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for joinf(): expected 'list[str]', got '{}'.",
+                            arg_types[1].label()
+                        ),
+                        args[1].span.or(span),
+                    ));
+                }
+                ExprType::Exact(DataType::Str)
+            }
+            BuiltinFn::Trimf => {
+                if !arg_types[0].matches_expected(&DataType::Str) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for trimf(): expected 'str', got '{}'.",
+                            arg_types[0].label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+                ExprType::Exact(DataType::Str)
+            }
+            BuiltinFn::Appendf | BuiltinFn::Sortf => unreachable!("handled above"),
         };
 
         Ok(Some(result))
@@ -968,6 +1111,39 @@ fn check_compare_types(
     rhs: &ExprType,
     span: Option<Span>,
 ) -> Result<(), CompileError> {
+    if matches!(op, CompareOp::In | CompareOp::NotIn) {
+        return match (lhs, rhs) {
+            (_, ExprType::Dynamic) | (ExprType::Dynamic, _) => Ok(()),
+            (ExprType::Exact(l), ExprType::Exact(DataType::Str)) => {
+                if *l == DataType::Str {
+                    Ok(())
+                } else {
+                    Err(CompileError::type_error(
+                        format!("'in <str>' requires string as left operand, not '{}'.", l),
+                        span,
+                    ))
+                }
+            }
+            (ExprType::Exact(l), ExprType::Exact(DataType::List(inner))) => {
+                if l == inner.as_ref() || (is_numeric(l) && is_numeric(inner)) {
+                    Ok(())
+                } else {
+                    Err(CompileError::type_error(
+                        format!(
+                            "Cannot check '{}' membership in 'list[{}]'.",
+                            l, inner
+                        ),
+                        span,
+                    ))
+                }
+            }
+            (_, ExprType::Exact(r)) => Err(CompileError::type_error(
+                format!("Argument of type '{}' is not iterable for 'in'.", r),
+                span,
+            )),
+        };
+    }
+
     if matches!(op, CompareOp::Eq | CompareOp::Ne) {
         return Ok(());
     }
@@ -1052,6 +1228,8 @@ fn compare_op_symbol(op: CompareOp) -> &'static str {
         CompareOp::Le => "<=",
         CompareOp::Gt => ">",
         CompareOp::Ge => ">=",
+        CompareOp::In => "in",
+        CompareOp::NotIn => "not in",
     }
 }
 
@@ -1170,6 +1348,16 @@ fn eval_const_binary(op: BinaryOp, lhs: ConstVal, rhs: ConstVal) -> Option<Const
 }
 
 fn eval_const_compare(op: CompareOp, lhs: &ConstVal, rhs: &ConstVal) -> Option<bool> {
+    if matches!(op, CompareOp::In | CompareOp::NotIn) {
+        return match (lhs, rhs) {
+            (ConstVal::Str(sub), ConstVal::Str(haystack)) => {
+                let found = haystack.contains(sub.as_str());
+                Some(if op == CompareOp::In { found } else { !found })
+            }
+            _ => None,
+        };
+    }
+
     match (lhs, rhs) {
         (ConstVal::Int(a), ConstVal::Int(b)) => Some(match op {
             CompareOp::Eq => a == b,
@@ -1178,6 +1366,7 @@ fn eval_const_compare(op: CompareOp, lhs: &ConstVal, rhs: &ConstVal) -> Option<b
             CompareOp::Le => a <= b,
             CompareOp::Gt => a > b,
             CompareOp::Ge => a >= b,
+            CompareOp::In | CompareOp::NotIn => unreachable!(),
         }),
         (ConstVal::Bool(a), ConstVal::Bool(b)) => Some(match op {
             CompareOp::Eq => a == b,
@@ -1186,6 +1375,7 @@ fn eval_const_compare(op: CompareOp, lhs: &ConstVal, rhs: &ConstVal) -> Option<b
             CompareOp::Le => *a <= *b,
             CompareOp::Gt => *a && !b,
             CompareOp::Ge => *a >= *b,
+            CompareOp::In | CompareOp::NotIn => unreachable!(),
         }),
         (ConstVal::Str(a), ConstVal::Str(b)) => Some(match op {
             CompareOp::Eq => a == b,
@@ -1194,6 +1384,7 @@ fn eval_const_compare(op: CompareOp, lhs: &ConstVal, rhs: &ConstVal) -> Option<b
             CompareOp::Le => a <= b,
             CompareOp::Gt => a > b,
             CompareOp::Ge => a >= b,
+            CompareOp::In | CompareOp::NotIn => unreachable!(),
         }),
         (ConstVal::Float(a), ConstVal::Float(b)) => match op {
             CompareOp::Eq => Some(a == b),
@@ -1202,6 +1393,7 @@ fn eval_const_compare(op: CompareOp, lhs: &ConstVal, rhs: &ConstVal) -> Option<b
             CompareOp::Le => Some(a <= b),
             CompareOp::Gt => Some(a > b),
             CompareOp::Ge => Some(a >= b),
+            CompareOp::In | CompareOp::NotIn => unreachable!(),
         },
         (ConstVal::Int(a), ConstVal::Float(b)) => {
             eval_const_compare(op, &ConstVal::Float(*a as f64), &ConstVal::Float(*b))

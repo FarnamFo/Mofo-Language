@@ -20,19 +20,21 @@ Stmt    := Decl|Assign|If|While|ForRng|ForEach|LoopCtl|Fn|Ret|Expr
 
 ## OPS & SEMANTICS
 Arith   := + - * / // % ** u+ u-  # / -> float always; //,% = Py floor; int+float -> float; + concats str|list[T]
-Cmp     := == != < <= > >=       # Py-chained short-circuit -> bool
-Logic   := and or not            # short-circuit value; falsy={False,0,0.0,"",[]}
-Index   := target"["int"]"       # i<0 -> len+i; literal-list oob rejected statically
+Cmp     := == != < <= > >= in "not in"  # Py-chained short-circuit -> bool; `in` works on str & list[T]
+Logic   := and or not                      # short-circuit value; falsy={False,0,0.0,"",[]}
+Index   := target"["int"]"                 # i<0 -> len+i; literal-list oob rejected statically
+Slice   := target"["[int]":"[int][":"[int]]"]" # new str|list[T]; step==0 rejected statically
 
 ## BUILTINS (*f suffix required)
 inputf(p?:str)->str | typef(x)->type | intf(x?)->int | floatf(x?)->float
 strf(x?)->str | boolf(x?)->bool | absf(n)->n | powf(b,e[,m])->num
 minf(a,b,...|list[T])->T | maxf(a,b,...|list[T])->T | lenf(str|list[T])->int
-# Statements (not exprs): printf(x), appendf(xs,v), assertf(cond[,msg])
+popf(xs:list[T],i?:int)->T | splitf(s:str,sep?:str)->list[str] | joinf(sep:str,xs:list[str])->str | trimf(s:str)->str
+# Statements (not exprs): printf(x), appendf(xs,v), sortf(xs), assertf(cond[,msg])
 
 ## BANNED PYTHONISMS (WILL FAIL)
-x=1(no type), print/input/type/int/float/str/bool/abs/pow/min/max/len/range,
-xs.append(), bare `assert x`, import, class, dict/{}, tuple, slice[a:b],
+x=1(no type), print/input/type/int/float/str/bool/abs/pow/min/max/len/range/split/join/strip/pop/sort,
+xs.append(), bare `assert x`, import, class, dict/{}, tuple,
 comprehensions, lambda, f"...", try/except, default params, \t indentation
 
 ## CLI & JSON VERIFICATION

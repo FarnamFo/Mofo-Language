@@ -120,6 +120,17 @@ fn map_expression(expr: Spanned<Expression>) -> EvalExpr {
             target: Box::new(map_expression(*target)),
             index: Box::new(map_expression(*index)),
         },
+        Expression::Slice {
+            target,
+            start,
+            end,
+            step,
+        } => EvalExpr::Slice {
+            target: Box::new(map_expression(*target)),
+            start: start.map(|e| Box::new(map_expression(*e))),
+            end: end.map(|e| Box::new(map_expression(*e))),
+            step: step.map(|e| Box::new(map_expression(*e))),
+        },
         Expression::Unary { op, operand } => EvalExpr::Unary {
             op: map_unary_op(op),
             operand: Box::new(map_expression(*operand)),
@@ -191,6 +202,8 @@ fn map_compare_op(op: CompareOp) -> RuntimeCompareOp {
         CompareOp::Le => RuntimeCompareOp::Le,
         CompareOp::Gt => RuntimeCompareOp::Gt,
         CompareOp::Ge => RuntimeCompareOp::Ge,
+        CompareOp::In => RuntimeCompareOp::In,
+        CompareOp::NotIn => RuntimeCompareOp::NotIn,
     }
 }
 
@@ -208,5 +221,10 @@ fn map_builtin(func: BuiltinFn) -> RuntimeBuiltin {
         BuiltinFn::Maxf => RuntimeBuiltin::Maxf,
         BuiltinFn::Lenf => RuntimeBuiltin::Lenf,
         BuiltinFn::Appendf => RuntimeBuiltin::Appendf,
+        BuiltinFn::Popf => RuntimeBuiltin::Popf,
+        BuiltinFn::Sortf => RuntimeBuiltin::Sortf,
+        BuiltinFn::Splitf => RuntimeBuiltin::Splitf,
+        BuiltinFn::Joinf => RuntimeBuiltin::Joinf,
+        BuiltinFn::Trimf => RuntimeBuiltin::Trimf,
     }
 }

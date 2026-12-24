@@ -49,19 +49,26 @@ printf(floatf("12.5") + 2)      # 14.5
 printf(intf(3.9))               # 3
 ```
 
-## Comparison & Chained Comparisons
+## Comparison, Membership & Chained Comparisons
 
-Supported comparison operators: `==`, `!=`, `<`, `<=`, `>`, `>=`.
+Supported comparison operators: `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`.
 
 Just like Python, comparisons can be chained and evaluate operands from left to right with short-circuiting (`1 < 5 <= 5` checks `1 < 5` and `5 <= 5` without evaluating middle operands twice):
 
 ```mofo
 in_range: bool = 1 < 5 <= 5
+has_sub: bool = "fo" in "mofo" and "xyz" not in "mofo"
+nums: list[int] = [10, 20, 30]
+has_num: bool = 20 in nums and 99 not in nums
+
 printf(in_range)                # True
+printf(has_sub)                 # True
+printf(has_num)                 # True
 ```
 
 - Equality (`==`, `!=`) works across values.
 - Ordering (`<`, `<=`, `>`, `>=`) requires compatible numeric, `str`, or `bool` types.
+- Membership (`in`, `not in`) checks substring containment on `str` or element equality on `list[T]`.
 
 ## Logical Operators (`and`, `or`, `not`)
 

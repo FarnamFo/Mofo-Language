@@ -44,6 +44,8 @@ pub enum CompareOp {
     Le,
     Gt,
     Ge,
+    In,
+    NotIn,
 }
 
 /// Built-in value-returning functions in Mofo Language.
@@ -61,6 +63,11 @@ pub enum BuiltinFn {
     Maxf,
     Lenf,
     Appendf,
+    Popf,
+    Sortf,
+    Splitf,
+    Joinf,
+    Trimf,
 }
 
 impl BuiltinFn {
@@ -79,6 +86,11 @@ impl BuiltinFn {
             "maxf" => Some(Self::Maxf),
             "lenf" => Some(Self::Lenf),
             "appendf" => Some(Self::Appendf),
+            "popf" => Some(Self::Popf),
+            "sortf" => Some(Self::Sortf),
+            "splitf" => Some(Self::Splitf),
+            "joinf" => Some(Self::Joinf),
+            "trimf" => Some(Self::Trimf),
             _ => None,
         }
     }
@@ -97,6 +109,11 @@ impl BuiltinFn {
             Self::Maxf => "maxf",
             Self::Lenf => "lenf",
             Self::Appendf => "appendf",
+            Self::Popf => "popf",
+            Self::Sortf => "sortf",
+            Self::Splitf => "splitf",
+            Self::Joinf => "joinf",
+            Self::Trimf => "trimf",
         }
     }
 }
@@ -183,6 +200,12 @@ pub enum Expression {
     Index {
         target: Box<Spanned<Expression>>,
         index: Box<Spanned<Expression>>,
+    },
+    Slice {
+        target: Box<Spanned<Expression>>,
+        start: Option<Box<Spanned<Expression>>>,
+        end: Option<Box<Spanned<Expression>>>,
+        step: Option<Box<Spanned<Expression>>>,
     },
     Unary {
         op: UnaryOp,

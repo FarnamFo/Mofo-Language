@@ -59,7 +59,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.mofo",
-          "match": "\\b(printf|inputf|typef|intf|floatf|strf|boolf|absf|powf|minf|maxf|rangef|assertf|lenf|appendf)\\b(?=\\s*\\()"
+          "match": "\\b(printf|inputf|typef|intf|floatf|strf|boolf|absf|powf|minf|maxf|rangef|assertf|lenf|appendf|popf|sortf|splitf|joinf|trimf)\\b(?=\\s*\\()"
         },
         {
           "name": "entity.name.function.mofo",
