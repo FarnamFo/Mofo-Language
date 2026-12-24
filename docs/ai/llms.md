@@ -39,8 +39,10 @@ inputf(p?:str)->str | typef(x)->type | intf(x?)->int | floatf(x?)->float
 strf(x?)->str | boolf(x?)->bool | absf(n)->n | powf(b,e[,m])->num
 minf(a,b,...|list[T])->T | maxf(a,b,...|list[T])->T | lenf(str|list[T]|dict[K,V])->int
 popf(xs:list[T],i?:int)->T | splitf(s:str,sep?:str)->list[str] | joinf(sep:str,xs:list[str])->str | trimf(s:str)->str
+formatf(tmpl:str,...)->str | replacef(s:str,old:str,new:str)->str | upperf(s:str)->str | lowerf(s:str)->str
 keysf(d:dict[K,V])->list[K] | valuesf(d:dict[K,V])->list[V] | getf(d:dict[K,V],k:K)->Option[V] | unwrapf(o:Option[T],d?:T)->T
 # Statements (not exprs): printf(x), appendf(xs,v), sortf(xs), assertf(cond[,msg])
+# String escapes: \n \r \t \" \\ (others -> InvalidEscape)
 
 ## BANNED PYTHONISMS (WILL FAIL)
 x=1(no type), print/input/type/int/float/str/bool/abs/pow/min/max/len/range/split/join/strip/pop/sort/keys/values,

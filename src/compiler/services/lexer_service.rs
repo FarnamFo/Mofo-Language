@@ -407,17 +407,44 @@ impl<'a> LexCursor<'a> {
 
     fn read_string(&mut self, start_span: Span) -> Result<SpannedToken, CompileError> {
         self.advance('"');
-        let start = self.position;
+        let mut literal = String::new();
 
         while let Some(ch) = self.peek_char() {
             if ch == '"' {
-                let literal = self.input[start..self.position].to_string();
                 self.advance(ch);
                 return Ok(SpannedToken {
                     token: Token::StringLiteral(literal),
                     span: start_span,
                 });
             }
+            if ch == '\\' {
+                let esc_span = self.current_span();
+                self.advance('\\');
+                let Some(next) = self.peek_char() else {
+                    return Err(CompileError::UnterminatedString {
+                        line: start_span.line,
+                        column: start_span.column,
+                    });
+                };
+                let unescaped = match next {
+                    'n' => '\n',
+                    'r' => '\r',
+                    't' => '\t',
+                    '"' => '"',
+                    '\\' => '\\',
+                    other => {
+                        return Err(CompileError::InvalidEscape {
+                            ch: other,
+                            line: esc_span.line,
+                            column: esc_span.column,
+                        });
+                    }
+                };
+                literal.push(unescaped);
+                self.advance(next);
+                continue;
+            }
+            literal.push(ch);
             self.advance(ch);
         }
 

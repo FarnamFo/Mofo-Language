@@ -2249,3 +2249,54 @@ fn test_struct_static_and_runtime_errors() {
         "Execution Error: PreconditionError: Pos() violated 'requires' contract #1."
     );
 }
+
+#[test]
+fn test_string_escapes_and_formatting_builtins() {
+    let source = "\
+escaped: str = \"a\\tb\\\\c\\\"d\\ne\"
+printf(trimf(\"\\n\\t  hello \\t\\r\"))
+printf(escaped)
+printf(formatf(\"Hi {}, {{x}}={} ok={}\", \"Mofo\", 42, True))
+printf(replacef(\"foo-bar-foo\", \"foo\", \"baz\"))
+printf(upperf(\"Abc!\"))
+printf(lowerf(\"Abc!\"))";
+
+    let out = run_source_with_input(source, Vec::new())
+        .expect("string escapes and formatf builtins should pass");
+    assert_eq!(
+        out.lines(),
+        vec![
+            "hello",
+            "a\tb\\c\"d\ne",
+            "Hi Mofo, {x}=42 ok=True",
+            "baz-bar-baz",
+            "ABC!",
+            "abc!",
+        ]
+    );
+
+    let invalid_esc = run_source_captured("s: str = \"\\q\"")
+        .expect_err("invalid string escape must fail lexing");
+    assert!(invalid_esc
+        .to_string()
+        .contains("Invalid escape sequence '\\q'."));
+
+    let bad_fmt_static = run_source_captured("printf(formatf(\"{} {}\", 1))")
+        .expect_err("mismatched formatf literal placeholders must fail typecheck");
+    assert!(bad_fmt_static
+        .to_string()
+        .contains("formatf() template expects 2 argument(s), got 1."));
+
+    let bad_fmt_syntax = run_source_captured("printf(formatf(\"{unclosed\", 1))")
+        .expect_err("malformed formatf template must fail typecheck");
+    assert!(bad_fmt_syntax
+        .to_string()
+        .contains("Invalid or unclosed '{'"));
+
+    let bad_fmt_dyn = run_source_captured("t: str = \"{} {}\"\nprintf(formatf(t, 1))")
+        .expect_err("dynamic mismatched formatf must fail at runtime");
+    assert_eq!(
+        bad_fmt_dyn.to_string(),
+        "Execution Error: ValueError: formatf() template expects 2 argument(s), got 1."
+    );
+}

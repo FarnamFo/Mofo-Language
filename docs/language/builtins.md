@@ -97,13 +97,23 @@ Joins `items: list[str]` into a single `str` separated by `sep: str`.
 ### `trimf(s) -> str`
 Returns `s: str` with leading and trailing whitespace removed.
 
+### `formatf(template, ...) -> str`
+Formats `template: str` by replacing `{}` placeholders left-to-right with arguments (use `{{` and `}}` for literal braces). Literal template placeholder counts are verified at compile time.
+
+### `replacef(s, old, new) -> str`
+Returns a copy of `s: str` with all occurrences of `old: str` replaced by `new: str`.
+
+### `upperf(s) -> str` / `lowerf(s) -> str`
+Returns an uppercase or lowercase copy of `s: str`.
+
 ```mofo
 raw: str = "  alpha, beta ,gamma  "
 cleaned: str = trimf(raw)
 parts: list[str] = splitf(cleaned, ",")
 sortf(parts)
 joined: str = joinf("|", parts)
-printf(joined)
+msg: str = formatf("Items: {}\nUpper: {}", replacef(joined, "|", ", "), upperf(lowerf("Mofo")))
+printf(msg)
 ```
 
 ### `rangef(stop)` / `rangef(start, stop[, step])`

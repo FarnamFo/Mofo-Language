@@ -1279,11 +1279,14 @@ impl<'a> ParseCursor<'a> {
             | BuiltinFn::Sortf
             | BuiltinFn::Trimf
             | BuiltinFn::Keysf
-            | BuiltinFn::Valuesf => count == 1,
+            | BuiltinFn::Valuesf
+            | BuiltinFn::Upperf
+            | BuiltinFn::Lowerf => count == 1,
             BuiltinFn::Popf | BuiltinFn::Splitf | BuiltinFn::Unwrapf => count == 1 || count == 2,
             BuiltinFn::Powf => count == 2 || count == 3,
+            BuiltinFn::Replacef => count == 3,
             BuiltinFn::Appendf | BuiltinFn::Joinf | BuiltinFn::Getf => count == 2,
-            BuiltinFn::Minf | BuiltinFn::Maxf => count >= 1,
+            BuiltinFn::Minf | BuiltinFn::Maxf | BuiltinFn::Formatf => count >= 1,
         };
 
         if valid {
@@ -1302,11 +1305,14 @@ impl<'a> ParseCursor<'a> {
             | BuiltinFn::Sortf
             | BuiltinFn::Trimf
             | BuiltinFn::Keysf
-            | BuiltinFn::Valuesf => "1",
+            | BuiltinFn::Valuesf
+            | BuiltinFn::Upperf
+            | BuiltinFn::Lowerf => "1",
             BuiltinFn::Popf | BuiltinFn::Splitf | BuiltinFn::Unwrapf => "1 or 2",
             BuiltinFn::Powf => "2 or 3",
+            BuiltinFn::Replacef => "3",
             BuiltinFn::Appendf | BuiltinFn::Joinf | BuiltinFn::Getf => "2",
-            BuiltinFn::Minf | BuiltinFn::Maxf => "at least 1",
+            BuiltinFn::Minf | BuiltinFn::Maxf | BuiltinFn::Formatf => "at least 1",
         };
 
         Err(CompileError::parse(

@@ -72,6 +72,10 @@ pub enum BuiltinFn {
     Valuesf,
     Getf,
     Unwrapf,
+    Formatf,
+    Replacef,
+    Upperf,
+    Lowerf,
 }
 
 impl BuiltinFn {
@@ -99,6 +103,10 @@ impl BuiltinFn {
             "valuesf" => Some(Self::Valuesf),
             "getf" => Some(Self::Getf),
             "unwrapf" => Some(Self::Unwrapf),
+            "formatf" => Some(Self::Formatf),
+            "replacef" => Some(Self::Replacef),
+            "upperf" => Some(Self::Upperf),
+            "lowerf" => Some(Self::Lowerf),
             _ => None,
         }
     }
@@ -126,6 +134,10 @@ impl BuiltinFn {
             Self::Valuesf => "valuesf",
             Self::Getf => "getf",
             Self::Unwrapf => "unwrapf",
+            Self::Formatf => "formatf",
+            Self::Replacef => "replacef",
+            Self::Upperf => "upperf",
+            Self::Lowerf => "lowerf",
         }
     }
 }

@@ -15,6 +15,11 @@ pub enum CompileError {
         line: usize,
         column: usize,
     },
+    InvalidEscape {
+        ch: char,
+        line: usize,
+        column: usize,
+    },
     IndentationError {
         message: String,
         line: usize,
@@ -63,6 +68,12 @@ impl CompileError {
                 Some(Span::new(*line, *column)),
                 "Unterminated string literal.".to_string(),
             ),
+            Self::InvalidEscape { ch, line, column } => (
+                "lex",
+                "InvalidEscape",
+                Some(Span::new(*line, *column)),
+                format!("Invalid escape sequence '\\{}'.", ch),
+            ),
             Self::IndentationError {
                 message,
                 line,
@@ -97,6 +108,13 @@ impl fmt::Display for CompileError {
                     f,
                     "Lexing Error at {}:{}: Unterminated string literal.",
                     line, column
+                )
+            }
+            Self::InvalidEscape { ch, line, column } => {
+                write!(
+                    f,
+                    "Lexing Error at {}:{}: Invalid escape sequence '\\{}'.",
+                    line, column, ch
                 )
             }
             Self::IndentationError {

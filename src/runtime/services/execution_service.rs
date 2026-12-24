@@ -1328,6 +1328,67 @@ impl ExecutionService {
                 }
                 (val, _) => val.clone(),
             },
+            RuntimeBuiltin::Formatf => {
+                let Value::Str(template) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "formatf",
+                        expected: "str",
+                        actual: args[0].data_type(),
+                    });
+                };
+                let rendered_args: Vec<String> =
+                    args[1..].iter().map(ToString::to_string).collect();
+                let formatted = crate::shared::formatting::render_format_template(
+                    template,
+                    &rendered_args,
+                )
+                .map_err(RuntimeError::ValueError)?;
+                Value::Str(formatted)
+            }
+            RuntimeBuiltin::Replacef => {
+                let Value::Str(s) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "replacef",
+                        expected: "str",
+                        actual: args[0].data_type(),
+                    });
+                };
+                let Value::Str(old) = &args[1] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "replacef",
+                        expected: "str",
+                        actual: args[1].data_type(),
+                    });
+                };
+                let Value::Str(new_val) = &args[2] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "replacef",
+                        expected: "str",
+                        actual: args[2].data_type(),
+                    });
+                };
+                Value::Str(s.replace(old.as_str(), new_val.as_str()))
+            }
+            RuntimeBuiltin::Upperf => {
+                let Value::Str(s) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "upperf",
+                        expected: "str",
+                        actual: args[0].data_type(),
+                    });
+                };
+                Value::Str(s.to_uppercase())
+            }
+            RuntimeBuiltin::Lowerf => {
+                let Value::Str(s) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "lowerf",
+                        expected: "str",
+                        actual: args[0].data_type(),
+                    });
+                };
+                Value::Str(s.to_lowercase())
+            }
         };
 
         Ok(Some(result))
@@ -1476,6 +1537,10 @@ fn builtin_name(func: RuntimeBuiltin) -> &'static str {
         RuntimeBuiltin::Valuesf => "valuesf",
         RuntimeBuiltin::Getf => "getf",
         RuntimeBuiltin::Unwrapf => "unwrapf",
+        RuntimeBuiltin::Formatf => "formatf",
+        RuntimeBuiltin::Replacef => "replacef",
+        RuntimeBuiltin::Upperf => "upperf",
+        RuntimeBuiltin::Lowerf => "lowerf",
     }
 }
 

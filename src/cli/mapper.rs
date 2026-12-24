@@ -263,5 +263,9 @@ fn map_builtin(func: BuiltinFn) -> RuntimeBuiltin {
         BuiltinFn::Valuesf => RuntimeBuiltin::Valuesf,
         BuiltinFn::Getf => RuntimeBuiltin::Getf,
         BuiltinFn::Unwrapf => RuntimeBuiltin::Unwrapf,
+        BuiltinFn::Formatf => RuntimeBuiltin::Formatf,
+        BuiltinFn::Replacef => RuntimeBuiltin::Replacef,
+        BuiltinFn::Upperf => RuntimeBuiltin::Upperf,
+        BuiltinFn::Lowerf => RuntimeBuiltin::Lowerf,
     }
 }

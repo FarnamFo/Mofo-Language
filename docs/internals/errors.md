@@ -8,6 +8,7 @@ Every Mofo failure maps to a canonical `stage` and `error_type` returned by both
 | --- | --- | --- |
 | `lex` | `UnexpectedCharacter` | Unrecognized token character at `line:column` |
 | `lex` | `UnterminatedString` | String literal missing closing `"` |
+| `lex` | `InvalidEscape` | Unrecognized backslash escape in string literal (allowed: `\n`, `\r`, `\t`, `\"`, `\\`) |
 | `lex` | `IndentationError` | Tab indentation or invalid block indentation change |
 | `parse` | `ParseError` | Syntax error, malformed declaration, or `requires`/`ensures` outside top of `def` |
 | `typecheck` | `TypeError` | Type mismatch, undefined symbol, arity error, missing return, statically `False` contract, `rangef(..., 0)` zero step, or constant literal list out-of-bounds |

@@ -57,6 +57,10 @@ pub enum RuntimeBuiltin {
     Valuesf,
     Getf,
     Unwrapf,
+    Formatf,
+    Replacef,
+    Upperf,
+    Lowerf,
 }
 
 /// Typed parameter in a runtime function definition.

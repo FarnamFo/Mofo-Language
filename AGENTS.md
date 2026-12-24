@@ -9,7 +9,7 @@ This file is the canonical reference for AI coding agents writing `.mofo` progra
 Mofo is a **statically typed**, **Python-inspired**, **indentation-scoped** interpreted language with built-in **design-by-contract** verification.
 
 ### Primitive & Generic Types
-- `str` — UTF-8 string literal (`"hello"`)
+- `str` — UTF-8 string literal (`"hello"`; supports escapes `\n`, `\r`, `\t`, `\"`, `\\`)
 - `int` — signed 64-bit integer (`42`, `-5`)
 - `float` — 64-bit IEEE float (`3.14`)
 - `bool` — boolean (`True`, `False`)
@@ -95,11 +95,14 @@ Contract rules:
 | `splitf(s[, sep]) -> list[str]` | Splits `str` on whitespace or `sep` |
 | `joinf(sep, items) -> str` | Joins `list[str]` elements using `sep` |
 | `trimf(s) -> str` | Strips leading and trailing whitespace |
+| `formatf(tmpl, ...args) -> str` | Positional `{}` template formatting (`{{`/`}}` for literal braces) |
+| `replacef(s, old, new) -> str` | Replaces occurrences of `old` with `new` in `s` |
+| `upperf(s) -> str` / `lowerf(s) -> str` | Uppercase / lowercase conversion of `s` |
 | `rangef(stop \| start, stop[, step])` | Integer range iterator in `for ... in rangef(...)` |
 
 ### Common Python Pitfalls to Avoid (Unsupported in Mofo)
 - Do **NOT** omit `: type` on initial variable declarations (`x = 1` fails to parse).
-- Do **NOT** use Python names without `f`: use `printf`, `inputf`, `typef`, `intf`, `floatf`, `strf`, `boolf`, `absf`, `powf`, `minf`, `maxf`, `lenf`, `keysf`, `valuesf`, `getf`, `unwrapf`, `appendf`, `popf`, `sortf`, `splitf`, `joinf`, `trimf`, `rangef`, and `assertf(...)`.
+- Do **NOT** use Python names without `f`: use `printf`, `inputf`, `typef`, `intf`, `floatf`, `strf`, `boolf`, `absf`, `powf`, `minf`, `maxf`, `lenf`, `keysf`, `valuesf`, `getf`, `unwrapf`, `appendf`, `popf`, `sortf`, `splitf`, `joinf`, `trimf`, `formatf`, `replacef`, `upperf`, `lowerf`, `rangef`, and `assertf(...)`.
 - Do **NOT** use bare `assert cond` — always write `assertf(cond)` or `assertf(cond, "msg")`.
 - Do **NOT** call methods like `items.append(x)` — use `appendf(items, x)`.
 - Do **NOT** use tabs for indentation — use 4 spaces per block.

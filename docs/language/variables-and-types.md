@@ -16,7 +16,7 @@ printf(greeting)
 
 | Type | Description | Example Literal | `typef(...)` Output |
 | --- | --- | --- | --- |
-| `str` | UTF-8 string | `"Mofo"` | `<class 'str'>` |
+| `str` | UTF-8 string (supports `\n`, `\r`, `\t`, `\"`, `\\`) | `"Mofo"` | `<class 'str'>` |
 | `int` | Signed 64-bit integer | `42`, `-5` | `<class 'int'>` |
 | `float` | 64-bit IEEE float | `3.14159` | `<class 'float'>` |
 | `bool` | Boolean value | `True`, `False` | `<class 'bool'>` |

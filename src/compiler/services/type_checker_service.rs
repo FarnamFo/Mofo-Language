@@ -1573,6 +1573,59 @@ impl TypeEnv {
                     ));
                 }
             },
+            BuiltinFn::Formatf => {
+                if !arg_types[0].matches_expected(&DataType::Str) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for formatf(): expected 'str', got '{}'.",
+                            arg_types[0].label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+                if let Expression::StringLiteral(template) = &args[0].node {
+                    let expected_slots = crate::shared::formatting::count_format_placeholders(template)
+                        .map_err(|msg| CompileError::type_error(msg, args[0].span.or(span)))?;
+                    let actual_args = args.len() - 1;
+                    if expected_slots != actual_args {
+                        return Err(CompileError::type_error(
+                            format!(
+                                "formatf() template expects {} argument(s), got {}.",
+                                expected_slots, actual_args
+                            ),
+                            span,
+                        ));
+                    }
+                }
+                ExprType::Exact(DataType::Str)
+            }
+            BuiltinFn::Replacef => {
+                for (idx, t) in arg_types.iter().enumerate() {
+                    if !t.matches_expected(&DataType::Str) {
+                        return Err(CompileError::type_error(
+                            format!(
+                                "Invalid argument type for replacef(): expected 'str', got '{}'.",
+                                t.label()
+                            ),
+                            args[idx].span.or(span),
+                        ));
+                    }
+                }
+                ExprType::Exact(DataType::Str)
+            }
+            BuiltinFn::Upperf | BuiltinFn::Lowerf => {
+                if !arg_types[0].matches_expected(&DataType::Str) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for {}(): expected 'str', got '{}'.",
+                            func.as_str(),
+                            arg_types[0].label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+                ExprType::Exact(DataType::Str)
+            }
             BuiltinFn::Appendf | BuiltinFn::Sortf => unreachable!("handled above"),
         };
 

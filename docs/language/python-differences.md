@@ -26,6 +26,6 @@ The following Python constructs are **not** part of Mofo:
 - Sets (`{1, 2}`) and tuples (`(a, b)`)
 - List comprehensions (`[x for x in xs]`)
 - `lambda` expressions, generators (`yield`), and decorators (`@`)
-- f-strings (`f"{x}"`) — use `strf(x)` with `+` instead
+- f-strings (`f"{x}"`) — use `formatf("{}", x)` or `strf(x)` with `+` instead
 - `try` / `except` exception handling
 - Default parameter values (`def f(x: int = 1):`)
