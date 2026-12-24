@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use crate::compiler::domain::entities::token::Token;
+use crate::compiler::domain::entities::token::{Span, SpannedToken, Token};
 use crate::compiler::domain::exceptions::compile_error::CompileError;
 use crate::shared::enums::DataType;
 
@@ -13,15 +13,15 @@ impl LexerService {
         Self
     }
 
-    /// Tokenizes the entire source string, ending with `Token::Eof`.
-    pub fn tokenize(&self, input: &str) -> Result<Vec<Token>, CompileError> {
+    /// Tokenizes the entire source string into `SpannedToken`s, ending with `Token::Eof`.
+    pub fn tokenize_spanned(&self, input: &str) -> Result<Vec<SpannedToken>, CompileError> {
         let mut cursor = LexCursor::new(input);
         let mut tokens = Vec::new();
 
         loop {
-            let token = cursor.next_token()?;
-            let is_eof = token == Token::Eof;
-            tokens.push(token);
+            let spanned = cursor.next_token()?;
+            let is_eof = spanned.token == Token::Eof;
+            tokens.push(spanned);
             if is_eof {
                 break;
             }
@@ -29,16 +29,36 @@ impl LexerService {
 
         Ok(tokens)
     }
+
+    /// Tokenizes the entire source string into bare `Token`s, ending with `Token::Eof`.
+    pub fn tokenize(&self, input: &str) -> Result<Vec<Token>, CompileError> {
+        Ok(self
+            .tokenize_spanned(input)?
+            .into_iter()
+            .map(|st| st.token)
+            .collect())
+    }
 }
 
 struct LexCursor<'a> {
     input: &'a str,
     position: usize, // Always a valid UTF-8 byte boundary
+    line: usize,
+    column: usize,
 }
 
 impl<'a> LexCursor<'a> {
     fn new(input: &'a str) -> Self {
-        Self { input, position: 0 }
+        Self {
+            input,
+            position: 0,
+            line: 1,
+            column: 1,
+        }
+    }
+
+    fn current_span(&self) -> Span {
+        Span::new(self.line, self.column)
     }
 
     fn peek_char(&self) -> Option<char> {
@@ -47,23 +67,47 @@ impl<'a> LexCursor<'a> {
 
     fn advance(&mut self, ch: char) {
         self.position += ch.len_utf8();
-    }
-
-    fn skip_whitespace(&mut self) {
-        while let Some(ch) = self.peek_char() {
-            if ch.is_whitespace() {
-                self.advance(ch);
-            } else {
-                break;
-            }
+        if ch == '\n' {
+            self.line += 1;
+            self.column = 1;
+        } else {
+            self.column += 1;
         }
     }
 
-    fn next_token(&mut self) -> Result<Token, CompileError> {
-        self.skip_whitespace();
+    fn skip_whitespace_and_comments(&mut self) {
+        loop {
+            while let Some(ch) = self.peek_char() {
+                if ch.is_whitespace() {
+                    self.advance(ch);
+                } else {
+                    break;
+                }
+            }
 
+            if self.peek_char() == Some('#') {
+                while let Some(ch) = self.peek_char() {
+                    if ch == '\n' {
+                        break;
+                    }
+                    self.advance(ch);
+                }
+                continue;
+            }
+
+            break;
+        }
+    }
+
+    fn next_token(&mut self) -> Result<SpannedToken, CompileError> {
+        self.skip_whitespace_and_comments();
+
+        let span = self.current_span();
         let Some(ch) = self.peek_char() else {
-            return Ok(Token::Eof);
+            return Ok(SpannedToken {
+                token: Token::Eof,
+                span,
+            });
         };
 
         let token = match ch {
@@ -117,22 +161,22 @@ impl<'a> LexCursor<'a> {
                     Token::Slash
                 }
             }
-            '"' => return self.read_string(),
-            '0'..='9' => return self.read_number(),
-            'a'..='z' | 'A'..='Z' | '_' => return Ok(self.read_identifier_or_type()),
+            '"' => return self.read_string(span),
+            '0'..='9' => return self.read_number(span),
+            'a'..='z' | 'A'..='Z' | '_' => return Ok(self.read_identifier_or_type(span)),
             other => {
                 return Err(CompileError::UnexpectedCharacter {
                     ch: other,
-                    byte_offset: self.position,
+                    line: span.line,
+                    column: span.column,
                 });
             }
         };
 
-        Ok(token)
+        Ok(SpannedToken { token, span })
     }
 
-    fn read_string(&mut self) -> Result<Token, CompileError> {
-        let quote_offset = self.position;
+    fn read_string(&mut self, start_span: Span) -> Result<SpannedToken, CompileError> {
         self.advance('"');
         let start = self.position;
 
@@ -140,17 +184,21 @@ impl<'a> LexCursor<'a> {
             if ch == '"' {
                 let literal = self.input[start..self.position].to_string();
                 self.advance(ch);
-                return Ok(Token::StringLiteral(literal));
+                return Ok(SpannedToken {
+                    token: Token::StringLiteral(literal),
+                    span: start_span,
+                });
             }
             self.advance(ch);
         }
 
         Err(CompileError::UnterminatedString {
-            start_offset: quote_offset,
+            line: start_span.line,
+            column: start_span.column,
         })
     }
 
-    fn read_number(&mut self) -> Result<Token, CompileError> {
+    fn read_number(&mut self, start_span: Span) -> Result<SpannedToken, CompileError> {
         let start = self.position;
 
         while let Some(ch) = self.peek_char() {
@@ -163,19 +211,22 @@ impl<'a> LexCursor<'a> {
 
         if let Some(ch) = self.peek_char() {
             if ch.is_alphabetic() || ch == '_' {
+                let err_span = self.current_span();
                 return Err(CompileError::UnexpectedCharacter {
                     ch,
-                    byte_offset: self.position,
+                    line: err_span.line,
+                    column: err_span.column,
                 });
             }
         }
 
-        Ok(Token::IntLiteral(
-            self.input[start..self.position].to_string(),
-        ))
+        Ok(SpannedToken {
+            token: Token::IntLiteral(self.input[start..self.position].to_string()),
+            span: start_span,
+        })
     }
 
-    fn read_identifier_or_type(&mut self) -> Token {
+    fn read_identifier_or_type(&mut self, start_span: Span) -> SpannedToken {
         let start = self.position;
 
         while let Some(ch) = self.peek_char() {
@@ -187,10 +238,15 @@ impl<'a> LexCursor<'a> {
         }
 
         let word = &self.input[start..self.position];
-        match word {
+        let token = match word {
             "printf" => Token::KeywordPrintf,
             _ if DataType::from_str(word).is_ok() => Token::Type(word.to_string()),
             _ => Token::Identifier(word.to_string()),
+        };
+
+        SpannedToken {
+            token,
+            span: start_span,
         }
     }
 }

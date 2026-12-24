@@ -31,8 +31,8 @@ impl CompileService {
         &self,
         request: CompileSourceRequest,
     ) -> Result<CompileResult, CompileError> {
-        let tokens = self.lexer.tokenize(&request.source)?;
-        let program = self.parser.parse_program(&tokens)?;
+        let tokens = self.lexer.tokenize_spanned(&request.source)?;
+        let program = self.parser.parse_spanned_program(&tokens)?;
         Ok(CompileResult { program })
     }
 }

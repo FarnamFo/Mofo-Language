@@ -94,6 +94,11 @@ sudo dpkg -i mofo_0.2.0_amd64.deb
 - `--version`: Displays the version of the Mofo language.
 
 ### Syntax
+- **Comments (`#`)**:
+  ```mofo
+  # This is a comment
+  x: int = 10 # Inline comment
+  ```
 - **Variable Declaration**:
   ```mofo
   variable_name: type = value

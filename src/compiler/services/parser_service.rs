@@ -1,7 +1,7 @@
 use crate::compiler::domain::entities::ast::{
     ASTNode, BinaryOp, BuiltinFn, Expression, Program, UnaryOp,
 };
-use crate::compiler::domain::entities::token::Token;
+use crate::compiler::domain::entities::token::{Span, SpannedToken, Token};
 use crate::compiler::domain::exceptions::compile_error::CompileError;
 
 /// Pure syntax analysis service converting tokens into a `Program` AST.
@@ -13,47 +13,79 @@ impl ParserService {
         Self
     }
 
-    /// Parses a slice of tokens into a `Program`.
+    /// Parses a slice of spanned tokens into a `Program` with source locations on errors.
+    pub fn parse_spanned_program(
+        &self,
+        tokens: &[SpannedToken],
+    ) -> Result<Program, CompileError> {
+        let bare: Vec<&Token> = tokens.iter().map(|st| &st.token).collect();
+        let spans: Vec<Option<Span>> = tokens.iter().map(|st| Some(st.span)).collect();
+        ParseCursor::new(&bare, &spans).parse_all()
+    }
+
+    /// Parses a slice of bare tokens into a `Program`.
     pub fn parse_program(&self, tokens: &[Token]) -> Result<Program, CompileError> {
-        let mut cursor = ParseCursor::new(tokens);
-        let mut statements = Vec::new();
-
-        while let Some(token) = cursor.current_token() {
-            if *token == Token::Eof {
-                break;
-            }
-            statements.push(cursor.parse_statement()?);
-        }
-
-        Ok(Program { statements })
+        let bare: Vec<&Token> = tokens.iter().collect();
+        let spans: Vec<Option<Span>> = vec![None; tokens.len()];
+        ParseCursor::new(&bare, &spans).parse_all()
     }
 }
 
 struct ParseCursor<'a> {
-    tokens: &'a [Token],
+    tokens: &'a [&'a Token],
+    spans: &'a [Option<Span>],
     position: usize,
 }
 
 impl<'a> ParseCursor<'a> {
-    fn new(tokens: &'a [Token]) -> Self {
-        Self { tokens, position: 0 }
+    fn new(tokens: &'a [&'a Token], spans: &'a [Option<Span>]) -> Self {
+        Self {
+            tokens,
+            spans,
+            position: 0,
+        }
+    }
+
+    fn parse_all(&mut self) -> Result<Program, CompileError> {
+        let mut statements = Vec::new();
+
+        while let Some(token) = self.current_token() {
+            if *token == Token::Eof {
+                break;
+            }
+            statements.push(self.parse_statement()?);
+        }
+
+        Ok(Program { statements })
     }
 
     fn current_token(&self) -> Option<&Token> {
-        self.tokens.get(self.position)
+        self.tokens.get(self.position).copied()
+    }
+
+    fn current_span(&self) -> Option<Span> {
+        self.spans
+            .get(self.position)
+            .copied()
+            .flatten()
+            .or_else(|| self.spans.last().copied().flatten())
     }
 
     fn peek_token(&self, offset: usize) -> Option<&Token> {
-        self.tokens.get(self.position + offset)
+        self.tokens.get(self.position + offset).copied()
     }
 
     fn consume(&mut self) {
         self.position += 1;
     }
 
+    fn error(&self, message: impl Into<String>) -> CompileError {
+        CompileError::parse(message, self.current_span())
+    }
+
     fn expect(&mut self, expected: &Token, message: &str) -> Result<(), CompileError> {
         if self.current_token() != Some(expected) {
-            return Err(CompileError::ParseError(message.to_string()));
+            return Err(self.error(message));
         }
         self.consume();
         Ok(())
@@ -67,9 +99,7 @@ impl<'a> ParseCursor<'a> {
                 Ok(ASTNode::ExpressionStatement(Box::new(expr)))
             }
             Some(Token::Identifier(_)) => self.parse_assignment(),
-            _ => Err(CompileError::ParseError(
-                "Unexpected token at the start of the statement.".to_string(),
-            )),
+            _ => Err(self.error("Unexpected token at the start of the statement.")),
         }
     }
 
@@ -83,9 +113,7 @@ impl<'a> ParseCursor<'a> {
 
     fn parse_assignment(&mut self) -> Result<ASTNode, CompileError> {
         let Some(Token::Identifier(name)) = self.current_token() else {
-            return Err(CompileError::ParseError(
-                "Expected a variable name.".to_string(),
-            ));
+            return Err(self.error("Expected a variable name."));
         };
         let variable_name = name.clone();
         self.consume();
@@ -96,9 +124,7 @@ impl<'a> ParseCursor<'a> {
         )?;
 
         let Some(Token::Type(var_type)) = self.current_token() else {
-            return Err(CompileError::ParseError(
-                "Expected a type after ':'.".to_string(),
-            ));
+            return Err(self.error("Expected a type after ':'."));
         };
         let variable_type = var_type.clone();
         self.consume();
@@ -179,7 +205,6 @@ impl<'a> ParseCursor<'a> {
                 })
             }
             Some(Token::Minus) => {
-                // Fold i64::MIN literal directly unless followed by '**' (Python: -x**y == -(x**y)).
                 if let Some(Token::IntLiteral(raw)) = self.peek_token(1) {
                     if raw == "9223372036854775808"
                         && self.peek_token(2) != Some(&Token::DoubleStar)
@@ -224,16 +249,17 @@ impl<'a> ParseCursor<'a> {
                 Ok(expr)
             }
             Some(Token::IntLiteral(raw)) => {
+                let span = self.current_span();
                 let raw_digits = raw.clone();
                 self.consume();
                 raw_digits
                     .parse::<i64>()
                     .map(Expression::IntLiteral)
                     .map_err(|_| {
-                        CompileError::ParseError(format!(
-                            "Invalid integer literal '{}'.",
-                            raw_digits
-                        ))
+                        CompileError::parse(
+                            format!("Invalid integer literal '{}'.", raw_digits),
+                            span,
+                        )
                     })
             }
             Some(Token::ParenOpen) => {
@@ -243,27 +269,31 @@ impl<'a> ParseCursor<'a> {
                 Ok(expr)
             }
             Some(Token::Identifier(name)) => {
+                let call_span = self.current_span();
                 let ident = name.clone();
                 self.consume();
                 if self.current_token() == Some(&Token::ParenOpen) {
-                    self.parse_builtin_call(&ident)
+                    self.parse_builtin_call(&ident, call_span)
                 } else {
                     Ok(Expression::Variable(ident))
                 }
             }
-            _ => Err(CompileError::ParseError(
-                "Expected a literal, variable name, parenthesized expression, or function call."
-                    .to_string(),
+            _ => Err(self.error(
+                "Expected a literal, variable name, parenthesized expression, or function call.",
             )),
         }
     }
 
-    fn parse_builtin_call(&mut self, name: &str) -> Result<Expression, CompileError> {
+    fn parse_builtin_call(
+        &mut self,
+        name: &str,
+        call_span: Option<Span>,
+    ) -> Result<Expression, CompileError> {
         let Some(func) = BuiltinFn::from_name(name) else {
-            return Err(CompileError::ParseError(format!(
-                "Unknown function '{}'.",
-                name
-            )));
+            return Err(CompileError::parse(
+                format!("Unknown function '{}'.", name),
+                call_span,
+            ));
         };
 
         self.consume(); // '('
@@ -285,12 +315,16 @@ impl<'a> ParseCursor<'a> {
             &format!("Expected ')' after {} argument.", func.as_str()),
         )?;
 
-        Self::validate_arity(func, args.len())?;
+        Self::validate_arity(func, args.len(), call_span)?;
 
         Ok(Expression::BuiltinCall { func, args })
     }
 
-    fn validate_arity(func: BuiltinFn, count: usize) -> Result<(), CompileError> {
+    fn validate_arity(
+        func: BuiltinFn,
+        count: usize,
+        call_span: Option<Span>,
+    ) -> Result<(), CompileError> {
         let valid = match func {
             BuiltinFn::Inputf | BuiltinFn::Intf | BuiltinFn::Strf => count <= 1,
             BuiltinFn::Typef | BuiltinFn::Absf => count == 1,
@@ -309,11 +343,14 @@ impl<'a> ParseCursor<'a> {
             BuiltinFn::Minf | BuiltinFn::Maxf => "at least 1",
         };
 
-        Err(CompileError::ParseError(format!(
-            "{}() expected {} argument(s), got {}.",
-            func.as_str(),
-            expected,
-            count
-        )))
+        Err(CompileError::parse(
+            format!(
+                "{}() expected {} argument(s), got {}.",
+                func.as_str(),
+                expected,
+                count
+            ),
+            call_span,
+        ))
     }
 }

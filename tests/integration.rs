@@ -118,7 +118,7 @@ fn test_parse_error_on_missing_type_annotation() {
 
     assert_eq!(
         err,
-        CompileError::ParseError("Expected ':' after variable name '_my_var'.".to_string())
+        CompileError::parse("Expected ':' after variable name '_my_var'.", None)
     );
 }
 
@@ -330,7 +330,7 @@ printf(typef(inputf(\"Enter: \")))";
 fn test_typef_errors() {
     let missing_arg = run_source_captured("printf(typef())")
         .expect_err("typef() without argument must fail to parse");
-    assert!(missing_arg.to_string().contains("Parsing Error:"));
+    assert!(missing_arg.to_string().contains("Parsing Error at 1:8:"));
 
     let type_mismatch = run_source_captured("s: str = typef(42)")
         .expect_err("assigning typef(42) to str must fail");
@@ -441,4 +441,42 @@ fn test_int_operations_errors_and_edge_cases() {
     let abs_overflow = run_source_captured("m: int = -9223372036854775808\nprintf(absf(m))")
         .expect_err("absf(i64::MIN) must overflow cleanly");
     assert!(abs_overflow.to_string().contains("OverflowError"));
+}
+
+#[test]
+fn test_comments_are_skipped_outside_strings() {
+    let source = "\
+# Full-line comment at top
+msg: str = \"hello # not a comment\" # inline comment
+# Another comment
+x: int = 10 + 5 # inline math comment
+printf(msg)
+printf(x) # trailing comment without newline";
+
+    let output = run_source_captured(source).expect("comments should be ignored");
+    assert_eq!(output, vec!["hello # not a comment", "15"]);
+}
+
+#[test]
+fn test_line_and_column_error_reporting() {
+    let lex_err = run_source_captured("x: int = 1\ny: int = @")
+        .expect_err("unexpected character must report line:column");
+    assert_eq!(
+        lex_err.to_string(),
+        "Lexing Error at 2:10: Unexpected character '@'."
+    );
+
+    let unterminated = run_source_captured("a: str = \"ok\"\nb: str = \"oops")
+        .expect_err("unterminated string must report line:column");
+    assert_eq!(
+        unterminated.to_string(),
+        "Lexing Error at 2:10: Unterminated string literal."
+    );
+
+    let parse_err = run_source_captured("a: int = 1\n  b = 2")
+        .expect_err("parse error must report line:column");
+    assert_eq!(
+        parse_err.to_string(),
+        "Parsing Error at 2:5: Expected ':' after variable name 'b'."
+    );
 }

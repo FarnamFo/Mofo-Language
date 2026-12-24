@@ -4,6 +4,7 @@
   "scopeName": "source.mofo",
   "patterns": [
     { "include": "#strings" },
+    { "include": "#comments" },
     { "include": "#numbers" },
     { "include": "#builtins" },
     { "include": "#types" },
@@ -15,6 +16,10 @@
       "name": "string.quoted.double.mofo",
       "begin": "\"",
       "end": "\""
+    },
+    "comments": {
+      "name": "comment.line.number-sign.mofo",
+      "match": "#.*$"
     },
     "numbers": {
       "name": "constant.numeric.integer.mofo",

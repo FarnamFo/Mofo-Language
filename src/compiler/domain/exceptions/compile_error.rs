@@ -1,25 +1,66 @@
 use std::fmt;
 
+use crate::compiler::domain::entities::token::Span;
+
 /// Domain errors raised during source loading, lexing, or parsing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompileError {
     SourceRead(String),
-    UnexpectedCharacter { ch: char, byte_offset: usize },
-    UnterminatedString { start_offset: usize },
-    ParseError(String),
+    UnexpectedCharacter {
+        ch: char,
+        line: usize,
+        column: usize,
+    },
+    UnterminatedString {
+        line: usize,
+        column: usize,
+    },
+    ParseError {
+        message: String,
+        span: Option<Span>,
+    },
+}
+
+impl CompileError {
+    /// Constructs a `ParseError` with an optional source span.
+    pub fn parse(message: impl Into<String>, span: Option<Span>) -> Self {
+        Self::ParseError {
+            message: message.into(),
+            span,
+        }
+    }
 }
 
 impl fmt::Display for CompileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SourceRead(msg) => write!(f, "Error reading file: {}", msg),
-            Self::UnexpectedCharacter { ch, byte_offset } => {
-                write!(f, "Lexing Error: Unexpected character '{}' at byte {}.", ch, byte_offset)
+            Self::UnexpectedCharacter { ch, line, column } => {
+                write!(
+                    f,
+                    "Lexing Error at {}:{}: Unexpected character '{}'.",
+                    line, column, ch
+                )
             }
-            Self::UnterminatedString { start_offset } => {
-                write!(f, "Lexing Error: Unterminated string literal starting at byte {}.", start_offset)
+            Self::UnterminatedString { line, column } => {
+                write!(
+                    f,
+                    "Lexing Error at {}:{}: Unterminated string literal.",
+                    line, column
+                )
             }
-            Self::ParseError(msg) => write!(f, "Parsing Error: {}", msg),
+            Self::ParseError {
+                message,
+                span: Some(span),
+            } => write!(
+                f,
+                "Parsing Error at {}:{}: {}",
+                span.line, span.column, message
+            ),
+            Self::ParseError {
+                message,
+                span: None,
+            } => write!(f, "Parsing Error: {}", message),
         }
     }
 }
