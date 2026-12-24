@@ -102,6 +102,13 @@ pub struct Parameter {
     pub var_type: String,
 }
 
+/// Precondition (`requires`) and postcondition (`ensures`) contracts on a function.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FunctionContracts {
+    pub requires: Vec<Spanned<Expression>>,
+    pub ensures: Vec<Spanned<Expression>>,
+}
+
 /// Top-level and block AST statements produced by the parser.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ASTNode {
@@ -134,7 +141,12 @@ pub enum ASTNode {
         name: String,
         params: Vec<Parameter>,
         return_type: Option<String>,
+        contracts: FunctionContracts,
         body: Vec<Spanned<ASTNode>>,
+    },
+    Assert {
+        condition: Spanned<Expression>,
+        message: Option<Spanned<Expression>>,
     },
     Return(Option<Spanned<Expression>>),
     Break,

@@ -53,6 +53,13 @@ pub struct RuntimeParam {
     pub var_type: String,
 }
 
+/// Precondition (`requires`) and postcondition (`ensures`) contracts on a runtime function.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuntimeContracts {
+    pub requires: Vec<EvalExpr>,
+    pub ensures: Vec<EvalExpr>,
+}
+
 /// Executable runtime instructions decoupled from compiler AST types.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Instruction {
@@ -85,7 +92,12 @@ pub enum Instruction {
         name: String,
         params: Vec<RuntimeParam>,
         return_type: Option<String>,
+        contracts: RuntimeContracts,
         body: Vec<Instruction>,
+    },
+    Assert {
+        condition: EvalExpr,
+        message: Option<EvalExpr>,
     },
     Return(Option<EvalExpr>),
     Break,

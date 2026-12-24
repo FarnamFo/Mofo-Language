@@ -42,6 +42,10 @@
     "keywords": {
       "patterns": [
         {
+          "name": "keyword.control.contract.mofo",
+          "match": "\\b(requires|ensures)\\b"
+        },
+        {
           "name": "keyword.control.mofo",
           "match": "\\b(if|elif|else|while|for|in|break|continue|pass|def|return)\\b"
         },
@@ -55,7 +59,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.mofo",
-          "match": "\\b(printf|inputf|typef|intf|floatf|strf|boolf|absf|powf|minf|maxf|rangef)\\b(?=\\s*\\()"
+          "match": "\\b(printf|inputf|typef|intf|floatf|strf|boolf|absf|powf|minf|maxf|rangef|assertf)\\b(?=\\s*\\()"
         },
         {
           "name": "entity.name.function.mofo",
@@ -97,6 +101,10 @@
     },
     "variables": {
       "patterns": [
+        {
+          "name": "variable.language.result.mofo",
+          "match": "\\bresult\\b"
+        },
         {
           "name": "variable.other.definition.mofo",
           "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b(?=\\s*:)"

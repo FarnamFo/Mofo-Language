@@ -151,6 +151,22 @@ impl TypeEnv {
                 self.require_value(expr)?;
                 Ok(())
             }
+            ASTNode::Assert { condition, message } => {
+                let cond_type = self.require_value(condition)?;
+                if !cond_type.matches_expected(DataType::Bool) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "assertf() condition must be 'bool', got '{}'.",
+                            cond_type.label()
+                        ),
+                        condition.span.or(stmt.span),
+                    ));
+                }
+                if let Some(msg_expr) = message {
+                    self.require_value(msg_expr)?;
+                }
+                Ok(())
+            }
             ASTNode::ExpressionStatement(expr) => {
                 self.check_expr(expr)?;
                 Ok(())
@@ -269,6 +285,7 @@ impl TypeEnv {
                 name,
                 params,
                 return_type,
+                contracts,
                 body,
             } => {
                 let sig = Self::build_signature(params, return_type.as_deref(), stmt.span)?;
@@ -284,12 +301,56 @@ impl TypeEnv {
                 }
                 self.locals = Some(fn_locals);
 
-                let body_res = self.check_block(body);
+                let contract_res = (|| -> Result<(), CompileError> {
+                    for req in &contracts.requires {
+                        let t = self.require_value(req)?;
+                        if !t.matches_expected(DataType::Bool) {
+                            return Err(CompileError::type_error(
+                                format!(
+                                    "requires condition must be 'bool', got '{}'.",
+                                    t.label()
+                                ),
+                                req.span.or(stmt.span),
+                            ));
+                        }
+                    }
+
+                    if let Some(ret_dt) = sig.return_type {
+                        if let Some(locs) = &mut self.locals {
+                            locs.entry("result".to_string()).or_insert(ret_dt);
+                        }
+                    }
+                    for ens in &contracts.ensures {
+                        let t = self.require_value(ens)?;
+                        if !t.matches_expected(DataType::Bool) {
+                            return Err(CompileError::type_error(
+                                format!(
+                                    "ensures condition must be 'bool', got '{}'.",
+                                    t.label()
+                                ),
+                                ens.span.or(stmt.span),
+                            ));
+                        }
+                    }
+                    if let Some(locs) = &mut self.locals {
+                        if !sig.params.iter().any(|(p, _)| p == "result") {
+                            locs.remove("result");
+                        }
+                    }
+                    Ok(())
+                })();
+
+                let body_res = if contract_res.is_ok() {
+                    self.check_block(body)
+                } else {
+                    Ok(())
+                };
 
                 self.locals = prev_locals;
                 self.current_fn_name = prev_fn_name;
                 self.current_return_type = prev_ret;
 
+                contract_res?;
                 body_res?;
 
                 if let Some(expected_ret) = sig.return_type {

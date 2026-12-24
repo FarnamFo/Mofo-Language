@@ -188,6 +188,16 @@ Supports multi-line blocks (`if`, `while`, `for`, `def`), bare expression evalua
   greet("Mofo")
   printf(add(2, 3))
   ```
+- **Contracts & Assertions (`requires`, `ensures`, `assertf`)**:
+  Functions can declare preconditions (`requires`) and postconditions (`ensures`, with `result` bound to the return value), alongside runtime `assertf(cond[, message])` checks.
+  ```mofo
+  def safe_div(a: int, b: int) -> int:
+      requires b != 0
+      ensures result * b + (a % b) == a
+      return a // b
+
+  assertf(safe_div(17, 5) == 3, "division check")
+  ```
 - **Printing (`printf`)**:
   ```mofo
   printf(expression)

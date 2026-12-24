@@ -36,6 +36,15 @@ pub enum RuntimeError {
     VoidFunctionUsedAsValue {
         name: String,
     },
+    PreconditionError {
+        name: String,
+        clause_index: usize,
+    },
+    PostconditionError {
+        name: String,
+        clause_index: usize,
+    },
+    AssertionError(String),
     RecursionLimitExceeded,
     InvalidOperatorTypes {
         op: &'static str,
@@ -107,6 +116,19 @@ impl fmt::Display for RuntimeError {
             Self::VoidFunctionUsedAsValue { name } => {
                 write!(f, "Function '{}()' does not return a value.", name)
             }
+            Self::PreconditionError { name, clause_index } => write!(
+                f,
+                "PreconditionError: {}() violated 'requires' contract #{}.",
+                name,
+                clause_index + 1
+            ),
+            Self::PostconditionError { name, clause_index } => write!(
+                f,
+                "PostconditionError: {}() violated 'ensures' contract #{}.",
+                name,
+                clause_index + 1
+            ),
+            Self::AssertionError(msg) => write!(f, "AssertionError: {}", msg),
             Self::RecursionLimitExceeded => {
                 write!(f, "RecursionError: maximum recursion depth exceeded")
             }

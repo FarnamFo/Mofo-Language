@@ -1074,3 +1074,121 @@ fn test_cli_check_command() {
     assert!(String::from_utf8_lossy(&bad_type.stderr)
         .contains("Type Error at 2:14: Type mismatch for variable 'x'"));
 }
+
+#[test]
+fn test_contracts_requires_ensures_and_assertf_success() {
+    let source = "\
+counter: int = 0
+
+def safe_div(a: int, b: int) -> int:
+    requires b != 0
+    ensures result * b + (a % b) == a
+    return a // b
+
+def clamp(x: int, low: int, high: int) -> int:
+    requires low <= high
+    ensures low <= result <= high
+    if x < low:
+        return low
+    elif x > high:
+        return high
+    return x
+
+def bump(step: int):
+    requires step > 0
+    ensures counter > 0
+    counter += step
+
+q: int = safe_div(17, 5)
+c: int = clamp(42, 0, 10)
+bump(3)
+assertf(q == 3)
+assertf(c == 10, \"clamp should cap at 10\")
+assertf(counter == 3)
+printf(q)
+printf(c)
+printf(counter)";
+
+    let output = run_source_captured(source).expect("valid contracts should pass");
+    assert_eq!(output, vec!["3", "10", "3"]);
+}
+
+#[test]
+fn test_contract_and_assertion_runtime_failures() {
+    let pre_err = run_source_captured(
+        "def safe_div(a: int, b: int) -> int:\n    requires b != 0\n    return a // b\nprintf(safe_div(10, 0))",
+    )
+    .expect_err("violated requires must fail");
+    assert_eq!(
+        pre_err.to_string(),
+        "Execution Error: PreconditionError: safe_div() violated 'requires' contract #1."
+    );
+
+    let post_err = run_source_captured(
+        "def broken(x: int) -> int:\n    ensures result > x\n    return x\nprintf(broken(5))",
+    )
+    .expect_err("violated ensures must fail");
+    assert_eq!(
+        post_err.to_string(),
+        "Execution Error: PostconditionError: broken() violated 'ensures' contract #1."
+    );
+
+    let assert_default = run_source_captured("assertf(1 == 2)")
+        .expect_err("failed assertf must error");
+    assert_eq!(
+        assert_default.to_string(),
+        "Execution Error: AssertionError: assertion failed"
+    );
+
+    let assert_custom = run_source_captured("assertf(False, \"bad state\")")
+        .expect_err("failed assertf with message must error");
+    assert_eq!(
+        assert_custom.to_string(),
+        "Execution Error: AssertionError: bad state"
+    );
+}
+
+#[test]
+fn test_contract_static_type_and_parse_errors() {
+    let non_bool_req = run_source_captured("def f(x: int) -> int:\n    requires x\n    return x")
+        .expect_err("non-bool requires must fail typecheck");
+    assert!(non_bool_req
+        .to_string()
+        .contains("requires condition must be 'bool', got 'int'."));
+
+    let non_bool_ens = run_source_captured("def f(x: int) -> int:\n    ensures result + 1\n    return x")
+        .expect_err("non-bool ensures must fail typecheck");
+    assert!(non_bool_ens
+        .to_string()
+        .contains("ensures condition must be 'bool', got 'int'."));
+
+    let void_result = run_source_captured("def p():\n    ensures result == 1\n    pass")
+        .expect_err("result in void function ensures must fail");
+    assert!(void_result
+        .to_string()
+        .contains("Undefined variable 'result'."));
+
+    let result_in_body = run_source_captured("def f() -> int:\n    ensures result == 1\n    return result")
+        .expect_err("result must not leak from ensures into body");
+    assert!(result_in_body
+        .to_string()
+        .contains("Undefined variable 'result'."));
+
+    let non_bool_assert = run_source_captured("assertf(123)")
+        .expect_err("non-bool assertf condition must fail");
+    assert!(non_bool_assert
+        .to_string()
+        .contains("assertf() condition must be 'bool', got 'int'."));
+
+    let top_level_req = run_source_captured("requires True")
+        .expect_err("top-level requires must fail to parse");
+    assert!(top_level_req
+        .to_string()
+        .contains("'requires'/'ensures' contracts are only allowed at the top of a function body."));
+
+    let contracts_only = run_source_captured("def f() -> int:\n    requires True")
+        .expect_err("contract-only body must fail to parse");
+    assert!(contracts_only
+        .to_string()
+        .contains("Function body cannot be empty"));
+}

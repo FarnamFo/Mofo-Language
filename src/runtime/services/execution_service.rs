@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use std::str::FromStr;
 
 use crate::runtime::domain::entities::instruction::{
-    EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeParam,
-    RuntimeUnaryOp,
+    EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeContracts,
+    RuntimeParam, RuntimeUnaryOp,
 };
 use crate::runtime::domain::entities::variable::{Value, VariableRecord};
 use crate::runtime::domain::enums::ExecutionStatus;
@@ -29,6 +29,7 @@ enum StepOutcome {
 struct FunctionRecord {
     params: Vec<(String, DataType)>,
     return_type: Option<DataType>,
+    contracts: RuntimeContracts,
     body: Vec<Instruction>,
 }
 
@@ -138,6 +139,16 @@ impl ExecutionService {
                 self.output.write_line(&value.to_string())?;
                 Ok(StepOutcome::Next)
             }
+            Instruction::Assert { condition, message } => {
+                if !self.evaluate(condition)?.is_truthy() {
+                    let msg = match message {
+                        Some(msg_expr) => self.evaluate(msg_expr)?.to_string(),
+                        None => "assertion failed".to_string(),
+                    };
+                    return Err(RuntimeError::AssertionError(msg));
+                }
+                Ok(StepOutcome::Next)
+            }
             Instruction::Evaluate(EvalExpr::FunctionCall { name, args }) => {
                 self.call_user_function(name, args)?;
                 Ok(StepOutcome::Next)
@@ -238,8 +249,9 @@ impl ExecutionService {
                 name,
                 params,
                 return_type,
+                contracts,
                 body,
-            } => self.register_function(name, params, return_type.as_deref(), body),
+            } => self.register_function(name, params, return_type.as_deref(), contracts, body),
             Instruction::Return(expr) => {
                 let value = match expr {
                     Some(e) => Some(self.evaluate(e)?),
@@ -331,6 +343,7 @@ impl ExecutionService {
         name: &str,
         params: &[RuntimeParam],
         return_type: Option<&str>,
+        contracts: &RuntimeContracts,
         body: &[Instruction],
     ) -> Result<StepOutcome, RuntimeError> {
         let mut parsed_params = Vec::with_capacity(params.len());
@@ -359,6 +372,7 @@ impl ExecutionService {
             FunctionRecord {
                 params: parsed_params,
                 return_type: parsed_return,
+                contracts: contracts.clone(),
                 body: body.to_vec(),
             },
         );
@@ -412,31 +426,63 @@ impl ExecutionService {
             });
         }
 
-        let outcome = self.execute_block(&func.body, false);
+        let body_and_contracts = (|| -> Result<Option<Value>, RuntimeError> {
+            for (idx, req) in func.contracts.requires.iter().enumerate() {
+                if !self.evaluate(req)?.is_truthy() {
+                    return Err(RuntimeError::PreconditionError {
+                        name: name.to_string(),
+                        clause_index: idx,
+                    });
+                }
+            }
+
+            let step = self.execute_block(&func.body, false)?;
+            let ret_val = match (func.return_type, step) {
+                (Some(expected), StepOutcome::Return(Some(val))) => {
+                    if val.data_type() != expected {
+                        return Err(RuntimeError::ReturnTypeMismatch {
+                            name: name.to_string(),
+                            expected,
+                            actual: val.data_type(),
+                        });
+                    }
+                    self.symbols.save(VariableRecord {
+                        name: "result".to_string(),
+                        data_type: expected,
+                        value: val.clone(),
+                    });
+                    Some(val)
+                }
+                (Some(expected), _) => {
+                    return Err(RuntimeError::MissingReturnValue {
+                        name: name.to_string(),
+                        expected,
+                    });
+                }
+                (None, StepOutcome::Return(Some(_))) => {
+                    return Err(RuntimeError::UnexpectedReturnValue {
+                        name: name.to_string(),
+                    });
+                }
+                (None, _) => None,
+            };
+
+            for (idx, ens) in func.contracts.ensures.iter().enumerate() {
+                if !self.evaluate(ens)?.is_truthy() {
+                    return Err(RuntimeError::PostconditionError {
+                        name: name.to_string(),
+                        clause_index: idx,
+                    });
+                }
+            }
+
+            Ok(ret_val)
+        })();
+
         self.symbols.pop_scope();
         self.call_depth -= 1;
 
-        let step = outcome?;
-        match (func.return_type, step) {
-            (Some(expected), StepOutcome::Return(Some(val))) => {
-                if val.data_type() != expected {
-                    return Err(RuntimeError::ReturnTypeMismatch {
-                        name: name.to_string(),
-                        expected,
-                        actual: val.data_type(),
-                    });
-                }
-                Ok(Some(val))
-            }
-            (Some(expected), _) => Err(RuntimeError::MissingReturnValue {
-                name: name.to_string(),
-                expected,
-            }),
-            (None, StepOutcome::Return(Some(_))) => Err(RuntimeError::UnexpectedReturnValue {
-                name: name.to_string(),
-            }),
-            (None, _) => Ok(None),
-        }
+        body_and_contracts
     }
 
     fn evaluate(&mut self, expr: &EvalExpr) -> Result<Value, RuntimeError> {

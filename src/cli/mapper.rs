@@ -1,9 +1,10 @@
 use crate::compiler::domain::entities::ast::{
-    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, Parameter, Program, Spanned, UnaryOp,
+    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, FunctionContracts, Parameter, Program,
+    Spanned, UnaryOp,
 };
 use crate::runtime::domain::entities::instruction::{
-    EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeParam,
-    RuntimeUnaryOp,
+    EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeContracts,
+    RuntimeParam, RuntimeUnaryOp,
 };
 
 /// Maps compiled AST statements into runtime instructions across context boundaries.
@@ -65,12 +66,18 @@ fn map_statement(stmt: Spanned<ASTNode>) -> Instruction {
             name,
             params,
             return_type,
+            contracts,
             body,
         } => Instruction::FunctionDef {
             name,
             params: params.into_iter().map(map_param).collect(),
             return_type,
+            contracts: map_contracts(contracts),
             body: body.into_iter().map(map_statement).collect(),
+        },
+        ASTNode::Assert { condition, message } => Instruction::Assert {
+            condition: map_expression(condition),
+            message: message.map(map_expression),
         },
         ASTNode::Return(expr) => Instruction::Return(expr.map(map_expression)),
         ASTNode::Break => Instruction::Break,
@@ -117,6 +124,13 @@ fn map_param(param: Parameter) -> RuntimeParam {
     RuntimeParam {
         name: param.name,
         var_type: param.var_type,
+    }
+}
+
+fn map_contracts(contracts: FunctionContracts) -> RuntimeContracts {
+    RuntimeContracts {
+        requires: contracts.requires.into_iter().map(map_expression).collect(),
+        ensures: contracts.ensures.into_iter().map(map_expression).collect(),
     }
 }
 

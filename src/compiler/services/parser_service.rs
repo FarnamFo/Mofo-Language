@@ -1,5 +1,6 @@
 use crate::compiler::domain::entities::ast::{
-    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, Parameter, Program, Spanned, UnaryOp,
+    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, FunctionContracts, Parameter, Program,
+    Spanned, UnaryOp,
 };
 use crate::compiler::domain::entities::token::{Span, SpannedToken, Token};
 use crate::compiler::domain::exceptions::compile_error::CompileError;
@@ -219,6 +220,16 @@ impl<'a> ParseCursor<'a> {
                 self.consume_statement_end()?;
                 stmt
             }
+            Some(Token::KeywordAssertf) => {
+                let stmt = self.parse_assert_statement()?;
+                self.consume_statement_end()?;
+                stmt
+            }
+            Some(Token::KeywordRequires | Token::KeywordEnsures) => {
+                return Err(self.error(
+                    "'requires'/'ensures' contracts are only allowed at the top of a function body.",
+                ));
+            }
             Some(Token::Identifier(_)) if self.peek_token(1) == Some(&Token::ParenOpen) => {
                 let expr = self.parse_expression()?;
                 self.consume_statement_end()?;
@@ -397,16 +408,86 @@ impl<'a> ParseCursor<'a> {
         let saved_loop_depth = self.loop_depth;
         self.loop_depth = 0;
         self.function_depth += 1;
-        let body_res = self.parse_block();
+        let result = self.parse_function_block();
         self.function_depth -= 1;
         self.loop_depth = saved_loop_depth;
+
+        let (contracts, body) = result?;
 
         Ok(ASTNode::FunctionDef {
             name: fn_name,
             params,
             return_type,
-            body: body_res?,
+            contracts,
+            body,
         })
+    }
+
+    fn parse_function_block(
+        &mut self,
+    ) -> Result<(FunctionContracts, Vec<Spanned<ASTNode>>), CompileError> {
+        self.expect(&Token::Colon, "Expected ':' to start function body.")?;
+        self.expect(&Token::Newline, "Expected newline after ':'.")?;
+        self.skip_newlines();
+        self.expect(&Token::Indent, "Expected an indented block.")?;
+
+        let mut requires = Vec::new();
+        let mut ensures = Vec::new();
+
+        while let Some(token) = self.current_token() {
+            match token {
+                Token::KeywordRequires => {
+                    self.consume();
+                    requires.push(self.parse_expression()?);
+                    self.consume_statement_end()?;
+                    self.skip_newlines();
+                }
+                Token::KeywordEnsures => {
+                    self.consume();
+                    ensures.push(self.parse_expression()?);
+                    self.consume_statement_end()?;
+                    self.skip_newlines();
+                }
+                _ => break,
+            }
+        }
+
+        let mut body = Vec::new();
+        while let Some(token) = self.current_token() {
+            if *token == Token::Dedent || *token == Token::Eof {
+                break;
+            }
+            body.push(self.parse_statement()?);
+            self.skip_newlines();
+        }
+
+        if body.is_empty() {
+            return Err(self.error(
+                "Function body cannot be empty; add statements or 'pass' after contracts.",
+            ));
+        }
+
+        self.expect(&Token::Dedent, "Expected dedent at end of function block.")?;
+        Ok((FunctionContracts { requires, ensures }, body))
+    }
+
+    fn parse_assert_statement(&mut self) -> Result<ASTNode, CompileError> {
+        self.consume(); // 'assertf'
+        self.expect(&Token::ParenOpen, "Expected '(' after 'assertf'.")?;
+        let args = self.parse_argument_list()?;
+        self.expect(&Token::ParenClose, "Expected ')' after assertf arguments.")?;
+
+        if args.is_empty() || args.len() > 2 {
+            return Err(self.error(&format!(
+                "assertf() expected 1 or 2 argument(s), got {}.",
+                args.len()
+            )));
+        }
+
+        let mut iter = args.into_iter();
+        let condition = iter.next().expect("1 or 2 args");
+        let message = iter.next();
+        Ok(ASTNode::Assert { condition, message })
     }
 
     fn parse_return_statement(&mut self) -> Result<ASTNode, CompileError> {
