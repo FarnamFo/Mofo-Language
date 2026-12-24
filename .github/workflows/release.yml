@@ -87,7 +87,7 @@ jobs:
           mkdir -p dist/stage
           cp "target/${{ matrix.target }}/release/mofo" dist/stage/mofo
           cp README.md dist/stage/README.md
-          cp -r examples dist/stage/examples
+          cp -r docs dist/stage/docs
           tar -C dist/stage -czf "dist/mofo-${{ steps.version.outputs.version }}-${{ matrix.target }}.tar.gz" .
 
       - name: Package Debian package (.deb)
@@ -107,7 +107,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/mofo.exe" dist/stage/mofo.exe
           Copy-Item README.md dist/stage/README.md
-          Copy-Item -Recurse examples dist/stage/examples
+          Copy-Item -Recurse docs dist/stage/docs
           Compress-Archive -Path dist/stage/* -DestinationPath "dist/mofo-${{ steps.version.outputs.version }}-${{ matrix.target }}.zip"
 
       - name: Build Windows installer (Inno Setup)

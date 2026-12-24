@@ -1,2 +1,0 @@
-name: str = inputf("Enter your name: ")
-printf(name)

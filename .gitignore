@@ -1,5 +1,6 @@
 /target
 /dist
+/book
 setup.exe
 *.deb
 *.tar.gz

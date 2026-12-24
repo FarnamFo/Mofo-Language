@@ -1,0 +1,77 @@
+# Built-in Functions Reference
+
+Mofo built-ins follow a `*f` naming convention so standard words like `type`, `int`, `str`, `len`, `min`, `max`, `input`, and `range` remain free for user variables if needed.
+
+## I/O & Inspection
+
+### `printf(expr)` *(statement)*
+Prints any value followed by a newline. Note: `printf` is a statement, not a value-returning expression.
+
+```mofo
+printf("Hello, World!")
+```
+
+### `inputf([prompt]) -> str`
+Writes an optional prompt without a trailing newline, reads one line from standard input, and strips the trailing `\n` or `\r\n`. Raises `InputFailure` on EOF.
+
+```mofo
+name: str = inputf("Enter your name: ")
+printf(name)
+```
+
+### `typef(expr) -> type`
+Returns the runtime `type` tag of an expression (`<class 'str'>`, `<class 'int'>`, `<class 'float'>`, `<class 'bool'>`, `<class 'type'>`, `<class 'list'>`).
+
+```mofo
+printf(typef(42))          # <class 'int'>
+printf(typef(typef(42)))   # <class 'type'>
+```
+
+---
+
+## Type Conversions
+
+### `intf([x]) -> int`
+Converts `int`, `float` (truncating toward zero), `bool` (`True` → `1`, `False` → `0`), or base-10 numeric `str` to `int`. With no arguments, returns `0`. Raises `ValueError` on invalid strings.
+
+### `floatf([x]) -> float`
+Converts `float`, `int`, `bool`, or numeric `str` (including `"inf"`, `"-inf"`, `"nan"`) to `float`. With no arguments, returns `0.0`.
+
+### `strf([x]) -> str`
+Converts any value to its `str` representation (`""` with no arguments).
+
+### `boolf([x]) -> bool`
+Converts any value using Python truthiness (`False` for `False`, `0`, `0.0`, `""`, `[]`; `True` otherwise). Returns `False` with no arguments.
+
+---
+
+## Math Functions
+
+### `absf(x)`
+Returns the absolute value of `x` (`int` → `int`, `float` → `float`).
+
+### `powf(base, exp[, mod])`
+- With 2 arguments: raises `base` to `exp` (`int` with non-negative `int` exp returns `int`; negative `int` exp or any `float` operand returns `float`).
+- With 3 integer arguments (`powf(base, exp, mod)`): computes modular exponentiation `(base ** exp) % mod` (requires `exp >= 0` and `mod != 0`).
+
+### `minf(a, b, ...)` / `minf(list)`
+Returns the smallest element across 2+ comparable arguments or a non-empty `list[T]`.
+
+### `maxf(a, b, ...)` / `maxf(list)`
+Returns the largest element across 2+ comparable arguments or a non-empty `list[T]`.
+
+---
+
+## Collections, Ranges & Contracts
+
+### `lenf(x) -> int`
+Returns the number of Unicode characters in a `str` or elements in a `list[T]`.
+
+### `appendf(items, val)` *(statement)*
+Appends `val` to the end of `items: list[T]` in place. `val` must match element type `T`.
+
+### `rangef(stop)` / `rangef(start, stop[, step])`
+Integer range iterator used in `for var in rangef(...):`. `step` defaults to `1` and must not be `0`.
+
+### `assertf(condition[, message])` *(statement)*
+Asserts that `condition` (`bool`) evaluates to `True`, raising `AssertionError` otherwise.

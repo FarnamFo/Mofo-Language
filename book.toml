@@ -1,0 +1,19 @@
+[book]
+title = "The Mofo Programming Language"
+authors = ["MohmdFo"]
+description = "Official documentation, language specification, design-by-contract guide, and CLI manual for Mofo Language."
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "book"
+
+[output.html]
+default-theme = "navy"
+preferred-dark-theme = "navy"
+git-repository-url = "https://github.com/MohmdFo/Mofo-Language"
+edit-url-template = "https://github.com/MohmdFo/Mofo-Language/edit/main/{path}"
+
+[output.html.fold]
+enable = true
+level = 1

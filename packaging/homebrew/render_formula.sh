@@ -39,7 +39,7 @@ class Mofo < Formula
 
   def install
     bin.install "mofo"
-    pkgshare.install "examples" if Dir.exist?("examples")
+    pkgshare.install "docs" if Dir.exist?("docs")
   end
 
   test do

@@ -1,4 +1,0 @@
-age: int = 25
-offset: int = -5
-printf(age)
-printf(offset)

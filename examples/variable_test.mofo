@@ -1,2 +1,0 @@
-my_var: str = "Hello, Variable!"
-printf(my_var)

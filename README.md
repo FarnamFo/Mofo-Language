@@ -72,6 +72,22 @@ sudo dpkg -i mofo_0.5.0_amd64.deb
    ```
 3. To display the Mofo logo next to `.mofo` files in the Explorer sidebar, select **Mofo File Icons** under **Preferences: File Icon Theme** (or map `*.mofo` in your active icon theme).
 
+## Documentation
+
+Complete language documentation—covering static types, operators, control flow, functions, typed lists, `requires`/`ensures` contracts, built-ins, `mofo test`, `--json` diagnostics, and compiler architecture—lives in [`docs/`](docs/SUMMARY.md) as an **mdBook** manual:
+
+- Browse the full book directly in [`docs/SUMMARY.md`](docs/SUMMARY.md).
+- Build and preview locally with [mdBook](https://rust-lang.github.io/mdBook/):
+  ```bash
+  mdbook serve --open
+  ```
+- Generate Rust compiler/runtime API docs with `rustdoc`:
+  ```bash
+  cargo doc --no-deps --open
+  ```
+
+> **Examples Policy:** All language examples live inside the [`docs/`](docs/SUMMARY.md) chapters instead of a separate `examples/` directory.
+
 ## Usage
 
 ### Running a `.mofo` File

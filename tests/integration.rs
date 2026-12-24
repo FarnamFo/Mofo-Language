@@ -152,10 +152,13 @@ fn test_cli_binary_exit_codes_and_examples() {
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).contains("Start interactive REPL"));
 
-    let valid = Command::new(bin)
-        .arg("examples/variable_test.mofo")
-        .output()
-        .unwrap();
+    let dir = TempTestDir::new("cli_exit_codes");
+    let valid_file = dir.write(
+        "variable_test.mofo",
+        "my_var: str = \"Hello, Variable!\"\nprintf(my_var)\n",
+    );
+
+    let valid = Command::new(bin).arg(&valid_file).output().unwrap();
     assert!(valid.status.success());
     assert_eq!(
         String::from_utf8_lossy(&valid.stdout),
@@ -218,8 +221,14 @@ fn test_inputf_eof_returns_runtime_error() {
 #[test]
 fn test_cli_binary_inputf_stdin_piping() {
     let bin = env!("CARGO_BIN_EXE_mofo");
+    let dir = TempTestDir::new("cli_inputf_piping");
+    let input_file = dir.write(
+        "input_test.mofo",
+        "name: str = inputf(\"Enter your name: \")\nprintf(name)\n",
+    );
+
     let mut child = Command::new(bin)
-        .arg("examples/input_test.mofo")
+        .arg(&input_file)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1048,9 +1057,14 @@ fn test_static_type_checker_catches_dead_branch_and_uncalled_fn_errors() {
 #[test]
 fn test_cli_check_command() {
     let bin = env!("CARGO_BIN_EXE_mofo");
+    let dir = TempTestDir::new("cli_check_ok");
+    let ok_file = dir.write(
+        "functions_test.mofo",
+        "def add(a: int, b: int) -> int:\n    return a + b\nprintf(add(2, 3))\n",
+    );
 
     let ok = Command::new(bin)
-        .args(["check", "examples/functions_test.mofo"])
+        .args(["check", ok_file.to_str().unwrap()])
         .output()
         .unwrap();
     assert!(ok.status.success());

@@ -135,3 +135,4 @@ This crate (`Cargo.toml`, zero external dependencies) uses a strict **Hexagonal 
   ```bash
   cargo test --locked
   ```
+- **Documentation & Examples:** Add any new language syntax/feature examples directly to the relevant chapter inside `docs/` (and register new pages in `docs/SUMMARY.md`) rather than creating an `examples/` directory. Do **not** bump package versions unless explicitly instructed by the user.

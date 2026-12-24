@@ -17,12 +17,12 @@ trap 'rm -rf "$PKG_ROOT"' EXIT
 mkdir -p \
   "$PKG_ROOT/DEBIAN" \
   "$PKG_ROOT/usr/bin" \
-  "$PKG_ROOT/usr/share/doc/mofo/examples" \
+  "$PKG_ROOT/usr/share/doc/mofo/docs" \
   "$PKG_ROOT/usr/share/pixmaps"
 
 install -m 0755 "$BINARY_PATH" "$PKG_ROOT/usr/bin/mofo"
 cp README.md "$PKG_ROOT/usr/share/doc/mofo/README.md"
-cp examples/*.mofo "$PKG_ROOT/usr/share/doc/mofo/examples/"
+cp -r docs/. "$PKG_ROOT/usr/share/doc/mofo/docs/"
 install -m 0644 assets/logo.png "$PKG_ROOT/usr/share/pixmaps/mofo.png"
 
 cat > "$PKG_ROOT/DEBIAN/control" <<EOF

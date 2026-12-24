@@ -1,0 +1,27 @@
+# Differences from Python
+
+Mofo uses Python-like syntax and semantics for indentation, arithmetic, truthiness, and comparisons, while intentionally tightening types and removing dynamic features that defeat static checking.
+
+| Feature | Python | Mofo |
+| --- | --- | --- |
+| Variable declaration | `x = 10` | `x: int = 10` (explicit `: type` required) |
+| Print & input | `print(x)`, `input(p)` | `printf(x)`, `inputf(p)` |
+| Type inspection | `type(x)` | `typef(x)` |
+| Conversions | `int(x)`, `float(x)`, `str(x)`, `bool(x)` | `intf(x)`, `floatf(x)`, `strf(x)`, `boolf(x)` |
+| Math & bounds | `abs`, `pow`, `min`, `max`, `len`, `range` | `absf`, `powf`, `minf`, `maxf`, `lenf`, `rangef` |
+| List append | `items.append(x)` | `appendf(items, x)` |
+| Assertions | `assert cond, msg` | `assertf(cond, msg)` (parentheses required) |
+| Function contracts | Not built in | `requires <bool>` / `ensures <bool>` |
+| Indentation | Spaces or tabs | **Spaces only** (tabs fail lexing) |
+
+## Intentionally Unsupported Python Syntax
+
+The following Python constructs are **not** part of Mofo:
+- `import` / `from ... import`
+- `class` definitions or method calls (`obj.method()`)
+- Dictionaries (`{}`), sets, and tuples (`(a, b)`)
+- List/string slicing (`xs[1:3]`) and list comprehensions (`[x for x in xs]`)
+- `lambda` expressions, generators (`yield`), and decorators (`@`)
+- f-strings (`f"{x}"`) — use `strf(x)` with `+` instead
+- `try` / `except` exception handling
+- Default parameter values (`def f(x: int = 1):`)
