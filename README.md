@@ -16,29 +16,29 @@ Mofo Language is a static-typed, interpreted programming language inspired by Py
 
 ### macOS & Linux (Install Script)
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MohmdFo/Mofo-Language/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/FarnamFo/Mofo-Language/main/scripts/install.sh | sh
 ```
 Optionally pin a version or custom directory:
 ```bash
 MOFO_VERSION=0.5.0 MOFO_INSTALL_DIR="$HOME/.local/bin" \
-  curl -fsSL https://raw.githubusercontent.com/MohmdFo/Mofo-Language/main/scripts/install.sh | sh
+  curl -fsSL https://raw.githubusercontent.com/FarnamFo/Mofo-Language/main/scripts/install.sh | sh
 ```
 
 ### macOS & Linux (Homebrew)
 Once a GitHub release is published and `Formula/mofo.rb` is updated with its SHA256 checksums:
 ```bash
-brew tap MohmdFo/mofo https://github.com/MohmdFo/Mofo-Language
-brew install MohmdFo/mofo/mofo
+brew tap FarnamFo/mofo https://github.com/FarnamFo/Mofo-Language
+brew install FarnamFo/mofo/mofo
 ```
 
 ### Debian / Ubuntu (`.deb`)
-Download `mofo_<version>_amd64.deb` from [Releases](https://github.com/MohmdFo/Mofo-Language/releases) and install:
+Download `mofo_<version>_amd64.deb` from [Releases](https://github.com/FarnamFo/Mofo-Language/releases) and install:
 ```bash
 sudo dpkg -i mofo_0.5.0_amd64.deb
 ```
 
 ### Windows (Installer or `.zip`)
-1. Download `mofo-<version>-windows-x86_64-setup.exe` (or the `.zip` archive) from [Releases](https://github.com/MohmdFo/Mofo-Language/releases).
+1. Download `mofo-<version>-windows-x86_64-setup.exe` (or the `.zip` archive) from [Releases](https://github.com/FarnamFo/Mofo-Language/releases).
 2. Run the installer and follow the instructions.
 3. Add `C:\Program Files\MofoLanguage` to your `PATH` if needed, then verify:
    ```powershell
@@ -48,7 +48,7 @@ sudo dpkg -i mofo_0.5.0_amd64.deb
 ### From Source (All Platforms via Cargo)
 1. Clone the repository:
    ```bash
-   git clone https://github.com/MohmdFo/Mofo-Language.git
+   git clone https://github.com/FarnamFo/Mofo-Language.git
    cd Mofo-Language
    ```
 2. Build and install:
@@ -65,7 +65,7 @@ sudo dpkg -i mofo_0.5.0_amd64.deb
    ```
 
 ### VS Code Extension (Syntax Highlighting & File Icon)
-1. Download `mofo-language-0.5.0.vsix` from [Releases](https://github.com/MohmdFo/Mofo-Language/releases) (or package [editors/vscode](editors/vscode) with `npx @vscode/vsce package`).
+1. Download `mofo-language-0.5.0.vsix` from [Releases](https://github.com/FarnamFo/Mofo-Language/releases) (or package [editors/vscode](editors/vscode) with `npx @vscode/vsce package`).
 2. Install in VS Code:
    ```bash
    code --install-extension mofo-language-0.5.0.vsix
