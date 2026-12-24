@@ -23,6 +23,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      pages_configured: ${{ steps.configure_pages.outcome == 'success' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -33,7 +35,13 @@ jobs:
           mdbook-version: "latest"
 
       - name: Setup Pages
+        id: configure_pages
         uses: actions/configure-pages@v5
+        continue-on-error: true
+
+      - name: Report Pages deployment unavailable
+        if: steps.configure_pages.outcome == 'failure'
+        run: echo "::warning::GitHub Pages is not enabled; documentation was built but not deployed."
 
       - name: Build documentation book
         run: |
@@ -41,11 +49,13 @@ jobs:
           cp llms.txt book/llms.txt
 
       - name: Upload Pages artifact
+        if: steps.configure_pages.outcome == 'success'
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./book
 
   deploy:
+    if: needs.build.outputs.pages_configured == 'true'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
