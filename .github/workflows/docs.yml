@@ -7,6 +7,7 @@ on:
     paths:
       - "docs/**"
       - "book.toml"
+      - "llms.txt"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
@@ -35,7 +36,9 @@ jobs:
         uses: actions/configure-pages@v5
 
       - name: Build documentation book
-        run: mdbook build
+        run: |
+          mdbook build
+          cp llms.txt book/llms.txt
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

@@ -77,6 +77,7 @@ sudo dpkg -i mofo_0.5.0_amd64.deb
 Complete language documentation—covering static types, operators, control flow, functions, typed lists, `requires`/`ensures` contracts, built-ins, `mofo test`, `--json` diagnostics, and compiler architecture—lives in [`docs/`](docs/SUMMARY.md) as an **mdBook** manual:
 
 - Browse the full book directly in [`docs/SUMMARY.md`](docs/SUMMARY.md).
+- For LLMs and AI agents (ultra-compact, minimal-token specification): [`llms.txt`](llms.txt) / [`docs/ai/llms.md`](docs/ai/llms.md).
 - Build and preview locally with [mdBook](https://rust-lang.github.io/mdBook/):
   ```bash
   mdbook serve --open

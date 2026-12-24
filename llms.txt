@@ -1,0 +1,57 @@
+# mofo@0.5.0 | AI-SPEC (indent=4sp;NO tabs;comments=#)
+
+## TYPES
+T := str | int(i64) | float(f64) | bool(True|False) | type | list[T]
+empty `[]` requires typed target(decl/param/ret); list=mut_ref; str=immut
+
+## GRAMMAR
+Decl    := id ":" T "=" Expr                      # :T MANDATORY on init
+Assign  := (id | Expr"["Expr"]") ("="|"+="|"-="|"*="|"/="| "//="|"%="|"**=") Expr
+If      := "if" Expr ":" NL Block ("elif" Expr ":" NL Block)* ("else:" NL Block)?
+While   := "while" Expr ":" NL Block
+ForRng  := "for" id "in" "rangef(" Expr ("," Expr ("," Expr)?)? "):" NL Block
+ForEach := "for" id "in" (list[T]|str) ":" NL Block
+LoopCtl := "break" | "continue" | "pass"
+Fn      := "def" id "(" [id":"T ("," id":"T)*] ")" ["->" T] ":" NL Cnt* Stmt+
+Cnt     := ("requires" | "ensures") BoolExpr      # top of def; `result`:ret_T in ensures iff ->T
+Ret     := "return" Expr?                         # all paths in ->T fn must return
+Stmt    := Decl|Assign|If|While|ForRng|ForEach|LoopCtl|Fn|Ret|Expr
+         | "printf(" Expr ")" | "appendf(" list[T] "," T ")" | "assertf(" BoolExpr ("," str)? ")"
+
+## OPS & SEMANTICS
+Arith   := + - * / // % ** u+ u-  # / -> float always; //,% = Py floor; int+float -> float; + concats str|list[T]
+Cmp     := == != < <= > >=       # Py-chained short-circuit -> bool
+Logic   := and or not            # short-circuit value; falsy={False,0,0.0,"",[]}
+Index   := target"["int"]"       # i<0 -> len+i; literal-list oob rejected statically
+
+## BUILTINS (*f suffix required)
+inputf(p?:str)->str | typef(x)->type | intf(x?)->int | floatf(x?)->float
+strf(x?)->str | boolf(x?)->bool | absf(n)->n | powf(b,e[,m])->num
+minf(a,b,...|list[T])->T | maxf(a,b,...|list[T])->T | lenf(str|list[T])->int
+# Statements (not exprs): printf(x), appendf(xs,v), assertf(cond[,msg])
+
+## BANNED PYTHONISMS (WILL FAIL)
+x=1(no type), print/input/type/int/float/str/bool/abs/pow/min/max/len/range,
+xs.append(), bare `assert x`, import, class, dict/{}, tuple, slice[a:b],
+comprehensions, lambda, f"...", try/except, default params, \t indentation
+
+## CLI & JSON VERIFICATION
+mofo --json check <file.mofo>    # lex+parse+typecheck+static_contracts (exit 0|1)
+mofo --json test [path=.]        # runs 0-arg void `def test_*():` isolated; skips non-test exec
+mofo --json <file.mofo>          # runs + captures printf lines in `output`
+JSON_OK  := {"ok":true,"command":"check|run|test","output"?:[],"summary"?:{total,passed,failed}}
+JSON_ERR := {"ok":false,"command":...,"file":...,"stage":"lex|parse|typecheck|runtime|test|io|cli","error_type":...,"line":n|null,"column":n|null,"message":...}
+STATIC_ERRS := non-bool contract | const-False requires/ensures | rangef(_,_,0) | [lit][const_oob]
+RUNTIME_ERRS := PreconditionError|PostconditionError|AssertionError|ZeroDivisionError|IndexError|ValueError|OverflowError|RecursionError(depth>64)
+
+## MIN_EXAMPLE
+def clamp(v:int,lo:int,hi:int)->int:
+    requires lo<=hi
+    ensures lo<=result<=hi
+    if v<lo:
+        return lo
+    elif v>hi:
+        return hi
+    return v
+def test_clamp():
+    assertf(clamp(15,0,10)==10)

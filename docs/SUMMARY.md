@@ -24,3 +24,6 @@
 # Internals & Reference
 - [Compiler & Runtime Architecture](architecture.md)
 - [Error Categories & Diagnostics](internals/errors.md)
+
+# For AI & LLMs
+- [LLM & AI Agent Spec (llms.txt)](ai/llms.md)
