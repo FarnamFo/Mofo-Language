@@ -262,21 +262,21 @@ fn test_int_type_mismatch_errors() {
         .expect_err("assigning str to int must fail");
     assert_eq!(
         err_str_to_int.to_string(),
-        "Execution Error: Type mismatch for variable 'age': expected 'int', got 'str'."
+        "Type Error at 1:12: Type mismatch for variable 'age': expected 'int', got 'str'."
     );
 
     let err_int_to_str = run_source_captured("name: str = 25")
         .expect_err("assigning int to str must fail");
     assert_eq!(
         err_int_to_str.to_string(),
-        "Execution Error: Type mismatch for variable 'name': expected 'str', got 'int'."
+        "Type Error at 1:13: Type mismatch for variable 'name': expected 'str', got 'int'."
     );
 
     let err_inputf_to_int = run_source_with_input("age: int = inputf()", vec!["25".to_string()])
         .expect_err("assigning inputf() str result to int must fail");
     assert_eq!(
         err_inputf_to_int.to_string(),
-        "Execution Error: Type mismatch for variable 'age': expected 'int', got 'str'."
+        "Type Error at 1:12: Type mismatch for variable 'age': expected 'int', got 'str'."
     );
 }
 
@@ -337,12 +337,12 @@ fn test_typef_errors() {
         .expect_err("assigning typef(42) to str must fail");
     assert_eq!(
         type_mismatch.to_string(),
-        "Execution Error: Type mismatch for variable 's': expected 'str', got 'type'."
+        "Type Error at 1:10: Type mismatch for variable 's': expected 'str', got 'type'."
     );
 
     let undef = run_source_captured("printf(typef(missing))")
         .expect_err("typef(missing) must fail");
-    assert_eq!(undef.to_string(), "Execution Error: Undefined variable: missing");
+    assert_eq!(undef.to_string(), "Type Error at 1:14: Undefined variable 'missing'.");
 }
 
 #[test]
@@ -411,7 +411,7 @@ printf(maxf(9, -3, 4, 0))";
 
 #[test]
 fn test_int_operations_errors_and_edge_cases() {
-    let div_zero = run_source_captured("x: int = 10 / 0").expect_err("div by zero must fail");
+    let div_zero = run_source_captured("x: float = 10 / 0").expect_err("div by zero must fail");
     assert!(div_zero.to_string().contains("ZeroDivisionError"));
 
     let mod_zero = run_source_captured("x: int = 10 % 0").expect_err("mod by zero must fail");
@@ -556,7 +556,7 @@ fn test_bool_and_comparison_errors() {
         .expect_err("assigning int to bool must fail");
     assert_eq!(
         mismatch.to_string(),
-        "Execution Error: Type mismatch for variable 'flag': expected 'bool', got 'int'."
+        "Type Error at 1:14: Type mismatch for variable 'flag': expected 'bool', got 'int'."
     );
 
     let bad_cmp = run_source_captured("flag: bool = 1 < \"2\"")
@@ -604,21 +604,21 @@ fn test_reassignment_requires_declared_variable_and_matching_type() {
         .expect_err("assigning to undeclared variable must fail");
     assert_eq!(
         undeclared.to_string(),
-        "Execution Error: Undefined variable: _my_var"
+        "Type Error at 1:1: Undefined variable '_my_var'."
     );
 
     let undeclared_compound = run_source_captured("count += 1")
         .expect_err("compound assignment on undeclared variable must fail");
     assert_eq!(
         undeclared_compound.to_string(),
-        "Execution Error: Undefined variable: count"
+        "Type Error at 1:1: Undefined variable 'count'."
     );
 
     let type_mismatch = run_source_captured("x: int = 10\nx = \"oops\"")
         .expect_err("reassigning wrong type must fail");
     assert_eq!(
         type_mismatch.to_string(),
-        "Execution Error: Type mismatch for variable 'x': expected 'int', got 'str'."
+        "Type Error at 2:5: Type mismatch for variable 'x': expected 'int', got 'str'."
     );
 
     let compound_mismatch = run_source_captured("x: int = 10\nx += \"oops\"")
@@ -807,7 +807,7 @@ printf(-7.5 % 2.0)";
         .expect_err("assigning true division float to int must fail");
     assert_eq!(
         mismatch.to_string(),
-        "Execution Error: Type mismatch for variable 'x': expected 'int', got 'float'."
+        "Type Error at 1:10: Type mismatch for variable 'x': expected 'int', got 'float'."
     );
 
     let bad_float = run_source_captured("x: float = floatf(\"abc\")")
@@ -899,7 +899,7 @@ printf(counter)";
         .expect_err("inner() must not see outer() local variables");
     assert_eq!(
         iso_err.to_string(),
-        "Execution Error: Undefined variable: secret"
+        "Type Error at 11:12: Undefined variable 'secret'."
     );
 }
 
@@ -925,7 +925,7 @@ fn test_user_function_error_cases() {
         .expect_err("missing return on typed function must fail");
     assert!(missing_ret
         .to_string()
-        .contains("f() exited without returning a value of type 'int'."));
+        .contains("f() may exit without returning a value of type 'int'."));
 
     let void_val = run_source_captured("def p():\n    return 1\np()")
         .expect_err("returning value from void function must fail");
@@ -1006,4 +1006,71 @@ fn test_cli_binary_repl_no_args() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Mofo Language 0.4.0 (REPL)"));
     assert!(stdout.contains("42\n"));
+}
+
+#[test]
+fn test_static_type_checker_catches_dead_branch_and_uncalled_fn_errors() {
+    let dead_branch = run_source_captured("if False:\n    x: int = \"bad\"")
+        .expect_err("dead branch type mismatch must be caught statically");
+    assert_eq!(
+        dead_branch.to_string(),
+        "Type Error at 2:14: Type mismatch for variable 'x': expected 'int', got 'str'."
+    );
+
+    let uncalled_fn = run_source_captured("def broken(a: int) -> int:\n    return a + \"bad\"")
+        .expect_err("uncalled function body must be typechecked");
+    assert_eq!(
+        uncalled_fn.to_string(),
+        "Type Error at 2:12: Unsupported operand type(s) for '+': 'int' and 'str'."
+    );
+
+    let branch_leak = run_source_captured("if True:\n    inner: int = 1\nprintf(inner)")
+        .expect_err("branch-local declaration must not leak after if");
+    assert_eq!(
+        branch_leak.to_string(),
+        "Type Error at 3:8: Undefined variable 'inner'."
+    );
+
+    let partial_return = run_source_captured("def f(b: bool) -> int:\n    if b:\n        return 1")
+        .expect_err("missing else return must be caught statically");
+    assert!(partial_return
+        .to_string()
+        .contains("f() may exit without returning a value of type 'int'."));
+
+    let exhaustive_return = run_source_captured(
+        "def f(b: bool) -> int:\n    if b:\n        return 1\n    else:\n        return 2\nprintf(f(False))",
+    )
+    .expect("exhaustive if/else return must pass typecheck");
+    assert_eq!(exhaustive_return, vec!["2"]);
+}
+
+#[test]
+fn test_cli_check_command() {
+    let bin = env!("CARGO_BIN_EXE_mofo");
+
+    let ok = Command::new(bin)
+        .args(["check", "examples/functions_test.mofo"])
+        .output()
+        .unwrap();
+    assert!(ok.status.success());
+    assert_eq!(String::from_utf8_lossy(&ok.stdout).trim(), "Check passed.");
+
+    let bad_ext = Command::new(bin)
+        .args(["check", "README.md"])
+        .output()
+        .unwrap();
+    assert!(!bad_ext.status.success());
+    assert!(String::from_utf8_lossy(&bad_ext.stderr).contains(".mofo extension"));
+
+    let tmp_path = std::env::temp_dir().join("mofo_check_fail_test.mofo");
+    std::fs::write(&tmp_path, "if False:\n    x: int = \"bad\"\n").unwrap();
+    let bad_type = Command::new(bin)
+        .args(["check", tmp_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&tmp_path);
+
+    assert!(!bad_type.status.success());
+    assert!(String::from_utf8_lossy(&bad_type.stderr)
+        .contains("Type Error at 2:14: Type mismatch for variable 'x'"));
 }

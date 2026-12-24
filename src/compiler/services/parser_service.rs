@@ -1,5 +1,5 @@
 use crate::compiler::domain::entities::ast::{
-    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, Parameter, Program, UnaryOp,
+    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, Parameter, Program, Spanned, UnaryOp,
 };
 use crate::compiler::domain::entities::token::{Span, SpannedToken, Token};
 use crate::compiler::domain::exceptions::compile_error::CompileError;
@@ -37,8 +37,12 @@ impl ParserService {
                     if let Ok(expr) = cursor.parse_expression() {
                         cursor.skip_newlines();
                         if cursor.current_token() == Some(&Token::Eof) {
+                            let span = expr.span;
                             return Ok(Program {
-                                statements: vec![ASTNode::ExpressionStatement(Box::new(expr))],
+                                statements: vec![Spanned::new(
+                                    ASTNode::ExpressionStatement(Box::new(expr)),
+                                    span,
+                                )],
                             });
                         }
                     }
@@ -181,20 +185,21 @@ impl<'a> ParseCursor<'a> {
         Ok(())
     }
 
-    fn parse_statement(&mut self) -> Result<ASTNode, CompileError> {
-        match self.current_token() {
-            Some(Token::KeywordIf) => self.parse_if_statement(),
-            Some(Token::KeywordWhile) => self.parse_while_statement(),
-            Some(Token::KeywordFor) => self.parse_for_statement(),
-            Some(Token::KeywordDef) => self.parse_function_def(),
-            Some(Token::KeywordReturn) => self.parse_return_statement(),
+    fn parse_statement(&mut self) -> Result<Spanned<ASTNode>, CompileError> {
+        let span = self.current_span();
+        let node = match self.current_token() {
+            Some(Token::KeywordIf) => self.parse_if_statement()?,
+            Some(Token::KeywordWhile) => self.parse_while_statement()?,
+            Some(Token::KeywordFor) => self.parse_for_statement()?,
+            Some(Token::KeywordDef) => self.parse_function_def()?,
+            Some(Token::KeywordReturn) => self.parse_return_statement()?,
             Some(Token::KeywordBreak) => {
                 if self.loop_depth == 0 {
                     return Err(self.error("'break' outside loop."));
                 }
                 self.consume();
                 self.consume_statement_end()?;
-                Ok(ASTNode::Break)
+                ASTNode::Break
             }
             Some(Token::KeywordContinue) => {
                 if self.loop_depth == 0 {
@@ -202,33 +207,34 @@ impl<'a> ParseCursor<'a> {
                 }
                 self.consume();
                 self.consume_statement_end()?;
-                Ok(ASTNode::Continue)
+                ASTNode::Continue
             }
             Some(Token::KeywordPass) => {
                 self.consume();
                 self.consume_statement_end()?;
-                Ok(ASTNode::Pass)
+                ASTNode::Pass
             }
             Some(Token::KeywordPrintf) => {
                 let stmt = self.parse_print_statement()?;
                 self.consume_statement_end()?;
-                Ok(stmt)
+                stmt
             }
             Some(Token::Identifier(_)) if self.peek_token(1) == Some(&Token::ParenOpen) => {
                 let expr = self.parse_expression()?;
                 self.consume_statement_end()?;
-                Ok(ASTNode::ExpressionStatement(Box::new(expr)))
+                ASTNode::ExpressionStatement(Box::new(expr))
             }
             Some(Token::Identifier(_)) => {
                 let stmt = self.parse_assignment()?;
                 self.consume_statement_end()?;
-                Ok(stmt)
+                stmt
             }
-            _ => Err(self.error("Unexpected token at the start of the statement.")),
-        }
+            _ => return Err(self.error("Unexpected token at the start of the statement.")),
+        };
+        Ok(Spanned::new(node, span))
     }
 
-    fn parse_block(&mut self) -> Result<Vec<ASTNode>, CompileError> {
+    fn parse_block(&mut self) -> Result<Vec<Spanned<ASTNode>>, CompileError> {
         self.expect(&Token::Colon, "Expected ':' to start block.")?;
         self.expect(&Token::Newline, "Expected newline after ':'.")?;
         self.skip_newlines();
@@ -491,7 +497,7 @@ impl<'a> ParseCursor<'a> {
         mapped
     }
 
-    fn parse_argument_list(&mut self) -> Result<Vec<Expression>, CompileError> {
+    fn parse_argument_list(&mut self) -> Result<Vec<Spanned<Expression>>, CompileError> {
         let mut args = Vec::new();
         if self.current_token() != Some(&Token::ParenClose) {
             loop {
@@ -506,56 +512,69 @@ impl<'a> ParseCursor<'a> {
         Ok(args)
     }
 
-    fn parse_expression(&mut self) -> Result<Expression, CompileError> {
+    fn parse_expression(&mut self) -> Result<Spanned<Expression>, CompileError> {
         self.parse_or()
     }
 
-    fn parse_or(&mut self) -> Result<Expression, CompileError> {
+    fn parse_or(&mut self) -> Result<Spanned<Expression>, CompileError> {
         let mut expr = self.parse_and()?;
 
         while self.current_token() == Some(&Token::KeywordOr) {
+            let span = expr.span;
             self.consume();
             let right = self.parse_and()?;
-            expr = Expression::Binary {
-                op: BinaryOp::Or,
-                left: Box::new(expr),
-                right: Box::new(right),
-            };
+            expr = Spanned::new(
+                Expression::Binary {
+                    op: BinaryOp::Or,
+                    left: Box::new(expr),
+                    right: Box::new(right),
+                },
+                span,
+            );
         }
 
         Ok(expr)
     }
 
-    fn parse_and(&mut self) -> Result<Expression, CompileError> {
+    fn parse_and(&mut self) -> Result<Spanned<Expression>, CompileError> {
         let mut expr = self.parse_not()?;
 
         while self.current_token() == Some(&Token::KeywordAnd) {
+            let span = expr.span;
             self.consume();
             let right = self.parse_not()?;
-            expr = Expression::Binary {
-                op: BinaryOp::And,
-                left: Box::new(expr),
-                right: Box::new(right),
-            };
+            expr = Spanned::new(
+                Expression::Binary {
+                    op: BinaryOp::And,
+                    left: Box::new(expr),
+                    right: Box::new(right),
+                },
+                span,
+            );
         }
 
         Ok(expr)
     }
 
-    fn parse_not(&mut self) -> Result<Expression, CompileError> {
+    fn parse_not(&mut self) -> Result<Spanned<Expression>, CompileError> {
         if self.current_token() == Some(&Token::KeywordNot) {
+            let span = self.current_span();
             self.consume();
             let operand = self.parse_not()?;
-            return Ok(Expression::Unary {
-                op: UnaryOp::Not,
-                operand: Box::new(operand),
-            });
+            return Ok(Spanned::new(
+                Expression::Unary {
+                    op: UnaryOp::Not,
+                    operand: Box::new(operand),
+                },
+                span,
+            ));
         }
         self.parse_comparison()
     }
 
-    fn parse_comparison(&mut self) -> Result<Expression, CompileError> {
+    fn parse_comparison(&mut self) -> Result<Spanned<Expression>, CompileError> {
         let left = self.parse_additive()?;
+        let span = left.span;
         let mut comparisons = Vec::new();
 
         loop {
@@ -576,14 +595,17 @@ impl<'a> ParseCursor<'a> {
         if comparisons.is_empty() {
             Ok(left)
         } else {
-            Ok(Expression::Comparison {
-                left: Box::new(left),
-                comparisons,
-            })
+            Ok(Spanned::new(
+                Expression::Comparison {
+                    left: Box::new(left),
+                    comparisons,
+                },
+                span,
+            ))
         }
     }
 
-    fn parse_additive(&mut self) -> Result<Expression, CompileError> {
+    fn parse_additive(&mut self) -> Result<Spanned<Expression>, CompileError> {
         let mut expr = self.parse_multiplicative()?;
 
         loop {
@@ -592,19 +614,23 @@ impl<'a> ParseCursor<'a> {
                 Some(Token::Minus) => BinaryOp::Sub,
                 _ => break,
             };
+            let span = expr.span;
             self.consume();
             let right = self.parse_multiplicative()?;
-            expr = Expression::Binary {
-                op,
-                left: Box::new(expr),
-                right: Box::new(right),
-            };
+            expr = Spanned::new(
+                Expression::Binary {
+                    op,
+                    left: Box::new(expr),
+                    right: Box::new(right),
+                },
+                span,
+            );
         }
 
         Ok(expr)
     }
 
-    fn parse_multiplicative(&mut self) -> Result<Expression, CompileError> {
+    fn parse_multiplicative(&mut self) -> Result<Spanned<Expression>, CompileError> {
         let mut expr = self.parse_unary()?;
 
         loop {
@@ -615,27 +641,35 @@ impl<'a> ParseCursor<'a> {
                 Some(Token::Percent) => BinaryOp::Mod,
                 _ => break,
             };
+            let span = expr.span;
             self.consume();
             let right = self.parse_unary()?;
-            expr = Expression::Binary {
-                op,
-                left: Box::new(expr),
-                right: Box::new(right),
-            };
+            expr = Spanned::new(
+                Expression::Binary {
+                    op,
+                    left: Box::new(expr),
+                    right: Box::new(right),
+                },
+                span,
+            );
         }
 
         Ok(expr)
     }
 
-    fn parse_unary(&mut self) -> Result<Expression, CompileError> {
+    fn parse_unary(&mut self) -> Result<Spanned<Expression>, CompileError> {
+        let span = self.current_span();
         match self.current_token() {
             Some(Token::Plus) => {
                 self.consume();
                 let operand = self.parse_unary()?;
-                Ok(Expression::Unary {
-                    op: UnaryOp::Plus,
-                    operand: Box::new(operand),
-                })
+                Ok(Spanned::new(
+                    Expression::Unary {
+                        op: UnaryOp::Plus,
+                        operand: Box::new(operand),
+                    },
+                    span,
+                ))
             }
             Some(Token::Minus) => {
                 if let Some(Token::IntLiteral(raw)) = self.peek_token(1) {
@@ -644,50 +678,57 @@ impl<'a> ParseCursor<'a> {
                     {
                         self.consume();
                         self.consume();
-                        return Ok(Expression::IntLiteral(i64::MIN));
+                        return Ok(Spanned::new(Expression::IntLiteral(i64::MIN), span));
                     }
                 }
                 self.consume();
                 let operand = self.parse_unary()?;
-                Ok(Expression::Unary {
-                    op: UnaryOp::Minus,
-                    operand: Box::new(operand),
-                })
+                Ok(Spanned::new(
+                    Expression::Unary {
+                        op: UnaryOp::Minus,
+                        operand: Box::new(operand),
+                    },
+                    span,
+                ))
             }
             _ => self.parse_power(),
         }
     }
 
-    fn parse_power(&mut self) -> Result<Expression, CompileError> {
+    fn parse_power(&mut self) -> Result<Spanned<Expression>, CompileError> {
         let base = self.parse_primary()?;
+        let span = base.span;
 
         if self.current_token() == Some(&Token::DoubleStar) {
             self.consume();
             let exponent = self.parse_unary()?;
-            return Ok(Expression::Binary {
-                op: BinaryOp::Pow,
-                left: Box::new(base),
-                right: Box::new(exponent),
-            });
+            return Ok(Spanned::new(
+                Expression::Binary {
+                    op: BinaryOp::Pow,
+                    left: Box::new(base),
+                    right: Box::new(exponent),
+                },
+                span,
+            ));
         }
 
         Ok(base)
     }
 
-    fn parse_primary(&mut self) -> Result<Expression, CompileError> {
+    fn parse_primary(&mut self) -> Result<Spanned<Expression>, CompileError> {
+        let span = self.current_span();
         match self.current_token() {
             Some(Token::StringLiteral(value)) => {
                 let expr = Expression::StringLiteral(value.clone());
                 self.consume();
-                Ok(expr)
+                Ok(Spanned::new(expr, span))
             }
             Some(Token::IntLiteral(raw)) => {
-                let span = self.current_span();
                 let raw_digits = raw.clone();
                 self.consume();
                 raw_digits
                     .parse::<i64>()
-                    .map(Expression::IntLiteral)
+                    .map(|v| Spanned::new(Expression::IntLiteral(v), span))
                     .map_err(|_| {
                         CompileError::parse(
                             format!("Invalid integer literal '{}'.", raw_digits),
@@ -696,12 +737,11 @@ impl<'a> ParseCursor<'a> {
                     })
             }
             Some(Token::FloatLiteral(raw)) => {
-                let span = self.current_span();
                 let raw_float = raw.clone();
                 self.consume();
                 raw_float
                     .parse::<f64>()
-                    .map(Expression::FloatLiteral)
+                    .map(|v| Spanned::new(Expression::FloatLiteral(v), span))
                     .map_err(|_| {
                         CompileError::parse(
                             format!("Invalid float literal '{}'.", raw_float),
@@ -712,7 +752,7 @@ impl<'a> ParseCursor<'a> {
             Some(Token::BoolLiteral(value)) => {
                 let expr = Expression::BoolLiteral(*value);
                 self.consume();
-                Ok(expr)
+                Ok(Spanned::new(expr, span))
             }
             Some(Token::ParenOpen) => {
                 self.consume();
@@ -721,13 +761,13 @@ impl<'a> ParseCursor<'a> {
                 Ok(expr)
             }
             Some(Token::Identifier(name)) => {
-                let call_span = self.current_span();
                 let ident = name.clone();
                 self.consume();
                 if self.current_token() == Some(&Token::ParenOpen) {
-                    self.parse_call(&ident, call_span)
+                    let call = self.parse_call(&ident, span)?;
+                    Ok(Spanned::new(call, span))
                 } else {
-                    Ok(Expression::Variable(ident))
+                    Ok(Spanned::new(Expression::Variable(ident), span))
                 }
             }
             _ => Err(self.error(

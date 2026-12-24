@@ -1,5 +1,5 @@
 use crate::compiler::domain::entities::ast::{
-    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, Parameter, Program, UnaryOp,
+    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, Parameter, Program, Spanned, UnaryOp,
 };
 use crate::runtime::domain::entities::instruction::{
     EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeParam,
@@ -15,8 +15,8 @@ pub fn program_to_instructions(program: Program) -> Vec<Instruction> {
         .collect()
 }
 
-fn map_statement(node: ASTNode) -> Instruction {
-    match node {
+fn map_statement(stmt: Spanned<ASTNode>) -> Instruction {
+    match stmt.node {
         ASTNode::PrintStatement(expr) => Instruction::Print(map_expression(*expr)),
         ASTNode::ExpressionStatement(expr) => Instruction::Evaluate(map_expression(*expr)),
         ASTNode::Assignment {
@@ -39,7 +39,12 @@ fn map_statement(node: ASTNode) -> Instruction {
         } => Instruction::If {
             branches: branches
                 .into_iter()
-                .map(|(cond, body)| (map_expression(cond), body.into_iter().map(map_statement).collect()))
+                .map(|(cond, body)| {
+                    (
+                        map_expression(cond),
+                        body.into_iter().map(map_statement).collect(),
+                    )
+                })
                 .collect(),
             else_body: else_body.map(|body| body.into_iter().map(map_statement).collect()),
         },
@@ -74,8 +79,8 @@ fn map_statement(node: ASTNode) -> Instruction {
     }
 }
 
-fn map_expression(expr: Expression) -> EvalExpr {
-    match expr {
+fn map_expression(expr: Spanned<Expression>) -> EvalExpr {
+    match expr.node {
         Expression::Variable(name) => EvalExpr::Variable(name),
         Expression::StringLiteral(value) => EvalExpr::StringLiteral(value),
         Expression::IntLiteral(value) => EvalExpr::IntLiteral(value),

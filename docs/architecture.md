@@ -20,7 +20,7 @@ src/
 │   │   ├── enums.rs                 # StatementKind
 │   │   └── exceptions/              # CompileError
 │   ├── ports/                       # SourceReader trait
-│   ├── services/                    # LexerService, ParserService, CompileService
+│   ├── services/                    # LexerService, ParserService, TypeCheckerService, CompileService
 │   ├── helpers/                     # CompileFileRequest, CompileSourceRequest, CompileResult
 │   └── adapters/
 │       ├── fs/                      # FsSourceReader

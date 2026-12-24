@@ -1,3 +1,18 @@
+use crate::compiler::domain::entities::token::Span;
+
+/// AST node paired with its starting source location.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spanned<T> {
+    pub node: T,
+    pub span: Option<Span>,
+}
+
+impl<T> Spanned<T> {
+    pub fn new(node: T, span: Option<Span>) -> Self {
+        Self { node, span }
+    }
+}
+
 /// Unary operators supported in expressions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnaryOp {
@@ -90,38 +105,38 @@ pub struct Parameter {
 /// Top-level and block AST statements produced by the parser.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ASTNode {
-    PrintStatement(Box<Expression>),
-    ExpressionStatement(Box<Expression>),
+    PrintStatement(Box<Spanned<Expression>>),
+    ExpressionStatement(Box<Spanned<Expression>>),
     Assignment {
         name: String,
         var_type: String,
-        value: Expression,
+        value: Spanned<Expression>,
     },
     Reassignment {
         name: String,
         op: Option<BinaryOp>,
-        value: Expression,
+        value: Spanned<Expression>,
     },
     If {
-        branches: Vec<(Expression, Vec<ASTNode>)>,
-        else_body: Option<Vec<ASTNode>>,
+        branches: Vec<(Spanned<Expression>, Vec<Spanned<ASTNode>>)>,
+        else_body: Option<Vec<Spanned<ASTNode>>>,
     },
     While {
-        condition: Expression,
-        body: Vec<ASTNode>,
+        condition: Spanned<Expression>,
+        body: Vec<Spanned<ASTNode>>,
     },
     ForRange {
         var_name: String,
-        args: Vec<Expression>,
-        body: Vec<ASTNode>,
+        args: Vec<Spanned<Expression>>,
+        body: Vec<Spanned<ASTNode>>,
     },
     FunctionDef {
         name: String,
         params: Vec<Parameter>,
         return_type: Option<String>,
-        body: Vec<ASTNode>,
+        body: Vec<Spanned<ASTNode>>,
     },
-    Return(Option<Expression>),
+    Return(Option<Spanned<Expression>>),
     Break,
     Continue,
     Pass,
@@ -137,29 +152,29 @@ pub enum Expression {
     BoolLiteral(bool),
     Unary {
         op: UnaryOp,
-        operand: Box<Expression>,
+        operand: Box<Spanned<Expression>>,
     },
     Binary {
         op: BinaryOp,
-        left: Box<Expression>,
-        right: Box<Expression>,
+        left: Box<Spanned<Expression>>,
+        right: Box<Spanned<Expression>>,
     },
     Comparison {
-        left: Box<Expression>,
-        comparisons: Vec<(CompareOp, Expression)>,
+        left: Box<Spanned<Expression>>,
+        comparisons: Vec<(CompareOp, Spanned<Expression>)>,
     },
     BuiltinCall {
         func: BuiltinFn,
-        args: Vec<Expression>,
+        args: Vec<Spanned<Expression>>,
     },
     FunctionCall {
         name: String,
-        args: Vec<Expression>,
+        args: Vec<Spanned<Expression>>,
     },
 }
 
 /// Parsed program unit containing ordered statements.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
-    pub statements: Vec<ASTNode>,
+    pub statements: Vec<Spanned<ASTNode>>,
 }

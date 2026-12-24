@@ -98,6 +98,7 @@ mofo
 Supports multi-line blocks (`if`, `while`, `for`, `def`), bare expression evaluation (`2 + 3`), and `exit` / `quit`.
 
 ### CLI Options
+- `mofo check <file.mofo>`: Lexes, parses, and statically type-checks a `.mofo` file without executing it.
 - `--version`, `-V`: Displays the version of the Mofo language.
 - `--help`, `-h`: Displays usage and CLI options.
 

@@ -2,7 +2,7 @@ use std::fmt;
 
 use crate::compiler::domain::entities::token::Span;
 
-/// Domain errors raised during source loading, lexing, or parsing.
+/// Domain errors raised during source loading, lexing, parsing, or static type checking.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompileError {
     SourceRead(String),
@@ -24,12 +24,24 @@ pub enum CompileError {
         message: String,
         span: Option<Span>,
     },
+    TypeError {
+        message: String,
+        span: Option<Span>,
+    },
 }
 
 impl CompileError {
     /// Constructs a `ParseError` with an optional source span.
     pub fn parse(message: impl Into<String>, span: Option<Span>) -> Self {
         Self::ParseError {
+            message: message.into(),
+            span,
+        }
+    }
+
+    /// Constructs a `TypeError` with an optional source span.
+    pub fn type_error(message: impl Into<String>, span: Option<Span>) -> Self {
+        Self::TypeError {
             message: message.into(),
             span,
         }
@@ -71,6 +83,18 @@ impl fmt::Display for CompileError {
                 message,
                 span: None,
             } => write!(f, "Parsing Error: {}", message),
+            Self::TypeError {
+                message,
+                span: Some(span),
+            } => write!(
+                f,
+                "Type Error at {}:{}: {}",
+                span.line, span.column, message
+            ),
+            Self::TypeError {
+                message,
+                span: None,
+            } => write!(f, "Type Error: {}", message),
         }
     }
 }

@@ -3,12 +3,14 @@ use crate::compiler::helpers::dtos::{CompileFileRequest, CompileResult, CompileS
 use crate::compiler::ports::source_reader::SourceReader;
 use crate::compiler::services::lexer_service::LexerService;
 use crate::compiler::services::parser_service::ParserService;
+use crate::compiler::services::type_checker_service::TypeCheckerService;
 
-/// Application service orchestrating source loading, lexing, and parsing.
+/// Application service orchestrating source loading, lexing, parsing, and static type checking.
 pub struct CompileService {
     source_reader: Box<dyn SourceReader>,
     lexer: LexerService,
     parser: ParserService,
+    type_checker: TypeCheckerService,
 }
 
 impl CompileService {
@@ -17,6 +19,7 @@ impl CompileService {
             source_reader,
             lexer: LexerService::new(),
             parser: ParserService::new(),
+            type_checker: TypeCheckerService::new(),
         }
     }
 
@@ -26,17 +29,18 @@ impl CompileService {
         self.compile_source(CompileSourceRequest { source })
     }
 
-    /// Compiles raw Mofo source text directly into an AST `Program`.
+    /// Compiles and statically type-checks raw Mofo source text into an AST `Program`.
     pub fn compile_source(
         &self,
         request: CompileSourceRequest,
     ) -> Result<CompileResult, CompileError> {
         let tokens = self.lexer.tokenize_spanned(&request.source)?;
         let program = self.parser.parse_spanned_program(&tokens)?;
+        self.type_checker.check_program(&program)?;
         Ok(CompileResult { program })
     }
 
-    /// Compiles a single REPL entry, allowing bare expressions to be evaluated.
+    /// Compiles a single REPL entry, allowing bare expressions without whole-program symbol state.
     pub fn compile_repl_source(
         &self,
         request: CompileSourceRequest,

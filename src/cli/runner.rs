@@ -34,20 +34,20 @@ pub fn run_cli(args: &[String]) -> Result<(), MofoError> {
         return Ok(());
     }
 
+    if args.len() == 3 && args[1] == "check" {
+        return run_check(&args[2]);
+    }
+
     if args.len() != 2 {
         let program_name = args.first().map(String::as_str).unwrap_or("mofo");
         return Err(MofoError::CliUsage(format!(
-            "Usage: {} [<filename.mofo> | --version | --help]",
+            "Usage: {} [<filename.mofo> | check <filename.mofo> | --version | --help]",
             program_name
         )));
     }
 
     let filename = &args[1];
-    if !filename.ends_with(".mofo") {
-        return Err(MofoError::CliUsage(
-            "Error: File must have a .mofo extension.".to_string(),
-        ));
-    }
+    validate_mofo_extension(filename)?;
 
     let compile_service = build_compile_service();
     let compiled = compile_service
@@ -63,6 +63,27 @@ pub fn run_cli(args: &[String]) -> Result<(), MofoError> {
         .map_err(|err| MofoError::Runtime(err.to_string()))?;
 
     println!("Execution completed.");
+    Ok(())
+}
+
+fn validate_mofo_extension(filename: &str) -> Result<(), MofoError> {
+    if !filename.ends_with(".mofo") {
+        return Err(MofoError::CliUsage(
+            "Error: File must have a .mofo extension.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn run_check(filename: &str) -> Result<(), MofoError> {
+    validate_mofo_extension(filename)?;
+    let compile_service = build_compile_service();
+    compile_service
+        .compile_file(CompileFileRequest {
+            path: filename.to_string(),
+        })
+        .map_err(map_compile_error)?;
+    println!("Check passed.");
     Ok(())
 }
 
@@ -201,6 +222,10 @@ fn print_help(program_name: &str) {
     println!("Usage:");
     println!("  {}                  Start interactive REPL", program_name);
     println!("  {} <file.mofo>      Run a .mofo source file", program_name);
+    println!(
+        "  {} check <file.mofo>  Type-check a .mofo file without running it",
+        program_name
+    );
     println!("  {} --version, -V    Print version information", program_name);
     println!("  {} --help, -h       Print this help message", program_name);
 }
