@@ -61,9 +61,42 @@ impl ExecutionService {
         &mut self,
         request: ExecuteProgramRequest,
     ) -> Result<ExecutionReport, RuntimeError> {
+        self.execute_program_with_mode(request, false)
+    }
+
+    /// Executes REPL instructions, printing non-void top-level expression values.
+    pub fn execute_program_repl(
+        &mut self,
+        request: ExecuteProgramRequest,
+    ) -> Result<ExecutionReport, RuntimeError> {
+        self.execute_program_with_mode(request, true)
+    }
+
+    fn execute_program_with_mode(
+        &mut self,
+        request: ExecuteProgramRequest,
+        print_top_level_exprs: bool,
+    ) -> Result<ExecutionReport, RuntimeError> {
         let mut executed = 0;
 
         for instruction in &request.instructions {
+            if print_top_level_exprs {
+                if let Instruction::Evaluate(expr) = instruction {
+                    match expr {
+                        EvalExpr::FunctionCall { name, args } => {
+                            if let Some(val) = self.call_user_function(name, args)? {
+                                self.output.write_line(&val.to_string())?;
+                            }
+                        }
+                        other => {
+                            let val = self.evaluate(other)?;
+                            self.output.write_line(&val.to_string())?;
+                        }
+                    }
+                    executed += 1;
+                    continue;
+                }
+            }
             self.execute_step(instruction, false)?;
             executed += 1;
         }

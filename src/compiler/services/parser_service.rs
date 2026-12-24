@@ -23,6 +23,32 @@ impl ParserService {
         ParseCursor::new(&bare, &spans).parse_all()
     }
 
+    /// Parses REPL input, falling back to a standalone expression statement for bare expressions.
+    pub fn parse_repl_spanned(&self, tokens: &[SpannedToken]) -> Result<Program, CompileError> {
+        match self.parse_spanned_program(tokens) {
+            Ok(program) => Ok(program),
+            Err(orig_err) => {
+                let bare: Vec<&Token> = tokens.iter().map(|st| &st.token).collect();
+                let spans: Vec<Option<Span>> = tokens.iter().map(|st| Some(st.span)).collect();
+                let mut cursor = ParseCursor::new(&bare, &spans);
+                cursor.skip_newlines();
+
+                if cursor.should_try_bare_expression() {
+                    if let Ok(expr) = cursor.parse_expression() {
+                        cursor.skip_newlines();
+                        if cursor.current_token() == Some(&Token::Eof) {
+                            return Ok(Program {
+                                statements: vec![ASTNode::ExpressionStatement(Box::new(expr))],
+                            });
+                        }
+                    }
+                }
+
+                Err(orig_err)
+            }
+        }
+    }
+
     /// Parses a slice of bare tokens into a `Program`.
     pub fn parse_program(&self, tokens: &[Token]) -> Result<Program, CompileError> {
         let bare: Vec<&Token> = tokens.iter().collect();
@@ -89,6 +115,47 @@ impl<'a> ParseCursor<'a> {
         while self.current_token() == Some(&Token::Newline) {
             self.consume();
         }
+    }
+
+    fn should_try_bare_expression(&self) -> bool {
+        let statement_start = matches!(
+            self.current_token(),
+            Some(
+                Token::KeywordPrintf
+                    | Token::KeywordIf
+                    | Token::KeywordElif
+                    | Token::KeywordElse
+                    | Token::KeywordWhile
+                    | Token::KeywordFor
+                    | Token::KeywordDef
+                    | Token::KeywordReturn
+                    | Token::KeywordBreak
+                    | Token::KeywordContinue
+                    | Token::KeywordPass
+                    | Token::Eof
+            )
+        );
+        if statement_start {
+            return false;
+        }
+
+        let is_assignment_target = matches!(self.current_token(), Some(Token::Identifier(_)))
+            && matches!(
+                self.peek_token(1),
+                Some(
+                    Token::Colon
+                        | Token::Assign
+                        | Token::PlusAssign
+                        | Token::MinusAssign
+                        | Token::StarAssign
+                        | Token::DoubleStarAssign
+                        | Token::SlashAssign
+                        | Token::DoubleSlashAssign
+                        | Token::PercentAssign
+                )
+            );
+
+        !is_assignment_target
     }
 
     fn consume_statement_end(&mut self) -> Result<(), CompileError> {

@@ -35,4 +35,14 @@ impl CompileService {
         let program = self.parser.parse_spanned_program(&tokens)?;
         Ok(CompileResult { program })
     }
+
+    /// Compiles a single REPL entry, allowing bare expressions to be evaluated.
+    pub fn compile_repl_source(
+        &self,
+        request: CompileSourceRequest,
+    ) -> Result<CompileResult, CompileError> {
+        let tokens = self.lexer.tokenize_spanned(&request.source)?;
+        let program = self.parser.parse_repl_spanned(&tokens)?;
+        Ok(CompileResult { program })
+    }
 }

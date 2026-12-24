@@ -1,9 +1,9 @@
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{Cursor, Write};
 use std::process::{Command, Stdio};
 
 use mofo_language::cli::mapper::program_to_instructions;
-use mofo_language::cli::runner::{run_source_captured, run_source_with_input};
+use mofo_language::cli::runner::{run_repl_session, run_source_captured, run_source_with_input};
 use mofo_language::compiler::adapters::wiring::build_compile_service::build_in_memory_compile_service;
 use mofo_language::compiler::domain::entities::token::Token;
 use mofo_language::compiler::domain::exceptions::compile_error::CompileError;
@@ -144,8 +144,12 @@ fn test_cli_binary_exit_codes_and_examples() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "Mofo Language 0.2.0"
+        "Mofo Language 0.4.0"
     );
+
+    let help = Command::new(bin).arg("--help").output().unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("Start interactive REPL"));
 
     let valid = Command::new(bin)
         .arg("examples/variable_test.mofo")
@@ -942,4 +946,64 @@ fn test_user_function_error_cases() {
     let rec_limit = run_source_captured("def inf():\n    inf()\ninf()")
         .expect_err("infinite recursion must fail cleanly");
     assert!(rec_limit.to_string().contains("RecursionError"));
+}
+
+#[test]
+fn test_repl_session_state_expressions_blocks_and_recovery() {
+    let input = "\
+x: int = 10
+x + 5
+x += 2
+x
+1 / 0
+def double(n: int) -> int:
+    return n * 2
+
+double(x)
+def greet(name: str):
+    printf(\"Hi \" + name)
+
+greet(\"Mofo\")
+exit
+";
+    let reader = Cursor::new(input.as_bytes());
+    let mut prompt_out = Vec::new();
+    let mut err_out = Vec::new();
+    let (mut execution_service, buffer) = build_buffered_execution_service();
+
+    run_repl_session(reader, &mut prompt_out, &mut err_out, &mut execution_service)
+        .expect("REPL session should exit cleanly");
+
+    assert_eq!(buffer.lines(), vec!["15", "12", "24", "Hi Mofo"]);
+    let prompts = String::from_utf8(prompt_out).unwrap();
+    assert!(prompts.contains("Mofo Language 0.4.0 (REPL)"));
+    assert!(prompts.contains(">>> "));
+    assert!(prompts.contains("... "));
+
+    let errs = String::from_utf8(err_out).unwrap();
+    assert!(errs.contains("ZeroDivisionError"));
+}
+
+#[test]
+fn test_cli_binary_repl_no_args() {
+    let bin = env!("CARGO_BIN_EXE_mofo");
+    let mut child = Command::new(bin)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn mofo REPL");
+
+    {
+        let stdin = child.stdin.as_mut().expect("failed to open stdin");
+        stdin
+            .write_all(b"a: int = 21\na * 2\nquit\n")
+            .expect("failed to write REPL stdin");
+    }
+
+    let output = child.wait_with_output().expect("failed waiting on REPL");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Mofo Language 0.4.0 (REPL)"));
+    assert!(stdout.contains("42\n"));
 }

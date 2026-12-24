@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/MohmdFo/Mofo-Language/main/scripts/
 ```
 Optionally pin a version or custom directory:
 ```bash
-MOFO_VERSION=0.2.0 MOFO_INSTALL_DIR="$HOME/.local/bin" \
+MOFO_VERSION=0.4.0 MOFO_INSTALL_DIR="$HOME/.local/bin" \
   curl -fsSL https://raw.githubusercontent.com/MohmdFo/Mofo-Language/main/scripts/install.sh | sh
 ```
 
@@ -34,7 +34,7 @@ brew install MohmdFo/mofo/mofo
 ### Debian / Ubuntu (`.deb`)
 Download `mofo_<version>_amd64.deb` from [Releases](https://github.com/MohmdFo/Mofo-Language/releases) and install:
 ```bash
-sudo dpkg -i mofo_0.2.0_amd64.deb
+sudo dpkg -i mofo_0.4.0_amd64.deb
 ```
 
 ### Windows (Installer or `.zip`)
@@ -61,14 +61,14 @@ sudo dpkg -i mofo_0.2.0_amd64.deb
    ```
    Expected output:
    ```plaintext
-   Mofo Language 0.2.0
+   Mofo Language 0.4.0
    ```
 
 ### VS Code Extension (Syntax Highlighting & File Icon)
-1. Download `mofo-language-0.2.0.vsix` from [Releases](https://github.com/MohmdFo/Mofo-Language/releases) (or package [editors/vscode](editors/vscode) with `npx @vscode/vsce package`).
+1. Download `mofo-language-0.4.0.vsix` from [Releases](https://github.com/MohmdFo/Mofo-Language/releases) (or package [editors/vscode](editors/vscode) with `npx @vscode/vsce package`).
 2. Install in VS Code:
    ```bash
-   code --install-extension mofo-language-0.2.0.vsix
+   code --install-extension mofo-language-0.4.0.vsix
    ```
 3. To display the Mofo logo next to `.mofo` files in the Explorer sidebar, select **Mofo File Icons** under **Preferences: File Icon Theme** (or map `*.mofo` in your active icon theme).
 
@@ -90,8 +90,16 @@ sudo dpkg -i mofo_0.2.0_amd64.deb
    Execution completed.
    ```
 
+### Interactive REPL
+Run `mofo` with no arguments to launch the interactive REPL:
+```bash
+mofo
+```
+Supports multi-line blocks (`if`, `while`, `for`, `def`), bare expression evaluation (`2 + 3`), and `exit` / `quit`.
+
 ### CLI Options
-- `--version`: Displays the version of the Mofo language.
+- `--version`, `-V`: Displays the version of the Mofo language.
+- `--help`, `-h`: Displays usage and CLI options.
 
 ### Syntax
 - **Comments (`#`)**:

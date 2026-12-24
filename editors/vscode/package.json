@@ -2,7 +2,7 @@
   "name": "mofo-language",
   "displayName": "Mofo Language",
   "description": "Syntax highlighting, language support, and file icons for Mofo Language (.mofo).",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "publisher": "MohmdFo",
   "license": "MIT",
   "icon": "icons/mofo.png",
