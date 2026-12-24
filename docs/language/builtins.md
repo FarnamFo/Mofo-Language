@@ -65,7 +65,13 @@ Returns the largest element across 2+ comparable arguments or a non-empty `list[
 ## Collections, Ranges & Contracts
 
 ### `lenf(x) -> int`
-Returns the number of Unicode characters in a `str` or elements in a `list[T]`.
+Returns the number of Unicode characters in a `str`, elements in a `list[T]`, or entries in a `dict[K, V]`.
+
+### `keysf(d) -> list[K]`
+Returns a `list[K]` of all keys in `d: dict[K, V]` in insertion order.
+
+### `valuesf(d) -> list[V]`
+Returns a `list[V]` of all values in `d: dict[K, V]` in insertion order.
 
 ### `appendf(items, val)` *(statement)*
 Appends `val` to the end of `items: list[T]` in place. `val` must match element type `T`.

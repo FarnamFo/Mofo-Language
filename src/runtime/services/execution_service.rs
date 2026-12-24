@@ -6,7 +6,9 @@ use crate::runtime::domain::entities::instruction::{
     EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeContracts,
     RuntimeParam, RuntimeUnaryOp,
 };
-use crate::runtime::domain::entities::variable::{ListData, Value, VariableRecord};
+use crate::runtime::domain::entities::variable::{
+    DictData, DictKey, ListData, Value, VariableRecord,
+};
 use crate::runtime::domain::enums::ExecutionStatus;
 use crate::runtime::domain::exceptions::runtime_error::RuntimeError;
 use crate::runtime::helpers::dtos::{ExecuteProgramRequest, ExecutionReport};
@@ -244,36 +246,83 @@ impl ExecutionService {
                 value,
             } => {
                 let target_val = self.evaluate(target)?;
-                let Value::List(list) = target_val else {
-                    return Err(RuntimeError::InvalidArgumentType {
-                        func: "index assignment",
-                        expected: "list",
-                        actual: target_val.data_type(),
-                    });
-                };
-                let idx_val = self.evaluate(index)?;
-                let idx = expect_int("index", &idx_val)?;
-                let rhs = self.evaluate(value)?;
+                match target_val {
+                    Value::List(list) => {
+                        let idx_val = self.evaluate(index)?;
+                        let idx = expect_int("index", &idx_val)?;
+                        let rhs = self.evaluate(value)?;
 
-                let mut guard = list.items.lock().expect("list lock poisoned");
-                let pos = resolve_index(idx, guard.len(), "list")?;
-                let current_elem = guard[pos].clone();
-                let new_elem = match op {
-                    None => rhs,
-                    Some(bin_op) => evaluate_binary(*bin_op, current_elem, rhs)?,
-                };
+                        let mut guard = list.items.lock().expect("list lock poisoned");
+                        let pos = resolve_index(idx, guard.len(), "list")?;
+                        let current_elem = guard[pos].clone();
+                        let mut new_elem = match op {
+                            None => rhs,
+                            Some(bin_op) => evaluate_binary(*bin_op, current_elem, rhs)?,
+                        };
 
-                if let Some(expected_elem) = &list.elem_type {
-                    if new_elem.data_type() != *expected_elem {
-                        return Err(RuntimeError::TypeMismatch {
-                            name: "list element".to_string(),
-                            expected: expected_elem.clone(),
-                            actual: new_elem.data_type(),
-                        });
+                        if let Some(expected_elem) = &list.elem_type {
+                            new_elem.apply_expected_type(expected_elem);
+                            if new_elem.data_type() != *expected_elem {
+                                return Err(RuntimeError::TypeMismatch {
+                                    name: "list element".to_string(),
+                                    expected: expected_elem.clone(),
+                                    actual: new_elem.data_type(),
+                                });
+                            }
+                        }
+                        guard[pos] = new_elem;
+                        Ok(StepOutcome::Next)
                     }
+                    Value::Dict(dict) => {
+                        let key_val = self.evaluate(index)?;
+                        let Some(dk) = DictKey::from_value(&key_val) else {
+                            return Err(RuntimeError::InvalidArgumentType {
+                                func: "dict index",
+                                expected: "str, int, or bool",
+                                actual: key_val.data_type(),
+                            });
+                        };
+                        if let Some(expected_k) = &dict.key_type {
+                            if key_val.data_type() != *expected_k {
+                                return Err(RuntimeError::TypeMismatch {
+                                    name: "dict key".to_string(),
+                                    expected: expected_k.clone(),
+                                    actual: key_val.data_type(),
+                                });
+                            }
+                        }
+                        let rhs = self.evaluate(value)?;
+
+                        let mut guard = dict.inner.lock().expect("dict lock poisoned");
+                        let mut new_val = match op {
+                            None => rhs,
+                            Some(bin_op) => {
+                                let existing = guard
+                                    .get(&dk)
+                                    .cloned()
+                                    .ok_or_else(|| RuntimeError::KeyError(format!("{}", key_val)))?;
+                                evaluate_binary(*bin_op, existing, rhs)?
+                            }
+                        };
+                        if let Some(expected_v) = &dict.val_type {
+                            new_val.apply_expected_type(expected_v);
+                            if new_val.data_type() != *expected_v {
+                                return Err(RuntimeError::TypeMismatch {
+                                    name: "dict value".to_string(),
+                                    expected: expected_v.clone(),
+                                    actual: new_val.data_type(),
+                                });
+                            }
+                        }
+                        guard.insert(key_val, dk, new_val);
+                        Ok(StepOutcome::Next)
+                    }
+                    other => Err(RuntimeError::InvalidArgumentType {
+                        func: "index assignment",
+                        expected: "list or dict",
+                        actual: other.data_type(),
+                    }),
                 }
-                guard[pos] = new_elem;
-                Ok(StepOutcome::Next)
             }
             Instruction::If {
                 branches,
@@ -418,6 +467,21 @@ impl ExecutionService {
                     .unwrap_or(DataType::Type);
                 (items, elem_dt)
             }
+            Value::Dict(dict) => {
+                let keys: Vec<Value> = dict
+                    .inner
+                    .lock()
+                    .expect("dict lock poisoned")
+                    .order
+                    .iter()
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                let key_dt = dict
+                    .key_type
+                    .or_else(|| keys.first().map(Value::data_type))
+                    .unwrap_or(DataType::Str);
+                (keys, key_dt)
+            }
             Value::Str(s) => (
                 s.chars().map(|c| Value::Str(c.to_string())).collect(),
                 DataType::Str,
@@ -425,7 +489,7 @@ impl ExecutionService {
             other => {
                 return Err(RuntimeError::InvalidArgumentType {
                     func: "for",
-                    expected: "list or str",
+                    expected: "list, dict, or str",
                     actual: other.data_type(),
                 });
             }
@@ -625,17 +689,61 @@ impl ExecutionService {
                 let elem_type = items.first().map(Value::data_type);
                 Ok(Value::List(ListData::new(elem_type, items)))
             }
+            EvalExpr::DictLiteral(entries) => {
+                let dict = DictData::new(None, None);
+                let mut inferred_k = None;
+                let mut inferred_v = None;
+                {
+                    let mut guard = dict.inner.lock().expect("dict lock poisoned");
+                    for (k_expr, v_expr) in entries {
+                        let k_val = self.evaluate(k_expr)?;
+                        let Some(dk) = DictKey::from_value(&k_val) else {
+                            return Err(RuntimeError::InvalidArgumentType {
+                                func: "dict",
+                                expected: "str, int, or bool key",
+                                actual: k_val.data_type(),
+                            });
+                        };
+                        let v_val = self.evaluate(v_expr)?;
+                        if inferred_k.is_none() {
+                            inferred_k = Some(k_val.data_type());
+                            inferred_v = Some(v_val.data_type());
+                        }
+                        guard.insert(k_val, dk, v_val);
+                    }
+                }
+                Ok(Value::Dict(DictData {
+                    key_type: inferred_k,
+                    val_type: inferred_v,
+                    inner: dict.inner,
+                }))
+            }
             EvalExpr::Index { target, index } => {
                 let target_val = self.evaluate(target)?;
                 let idx_val = self.evaluate(index)?;
-                let idx = expect_int("index", &idx_val)?;
                 match target_val {
                     Value::List(list) => {
+                        let idx = expect_int("index", &idx_val)?;
                         let guard = list.items.lock().expect("list lock poisoned");
                         let pos = resolve_index(idx, guard.len(), "list")?;
                         Ok(guard[pos].clone())
                     }
+                    Value::Dict(dict) => {
+                        let Some(dk) = DictKey::from_value(&idx_val) else {
+                            return Err(RuntimeError::InvalidArgumentType {
+                                func: "dict",
+                                expected: "str, int, or bool key",
+                                actual: idx_val.data_type(),
+                            });
+                        };
+                        let guard = dict.inner.lock().expect("dict lock poisoned");
+                        guard
+                            .get(&dk)
+                            .cloned()
+                            .ok_or_else(|| RuntimeError::KeyError(format!("{}", idx_val)))
+                    }
                     Value::Str(s) => {
+                        let idx = expect_int("index", &idx_val)?;
                         let count = s.chars().count();
                         let pos = resolve_index(idx, count, "string")?;
                         let ch = s.chars().nth(pos).expect("bounds checked");
@@ -643,7 +751,7 @@ impl ExecutionService {
                     }
                     other => Err(RuntimeError::InvalidArgumentType {
                         func: "index",
-                        expected: "list or str",
+                        expected: "list, dict, or str",
                         actual: other.data_type(),
                     }),
                 }
@@ -838,10 +946,13 @@ impl ExecutionService {
             RuntimeBuiltin::Lenf => match &args[0] {
                 Value::Str(s) => Value::Int(s.chars().count() as i64),
                 Value::List(list) => Value::Int(list.items.lock().expect("list lock poisoned").len() as i64),
+                Value::Dict(dict) => {
+                    Value::Int(dict.inner.lock().expect("dict lock poisoned").order.len() as i64)
+                }
                 other => {
                     return Err(RuntimeError::InvalidArgumentType {
                         func: "lenf",
-                        expected: "str or list",
+                        expected: "str, list, or dict",
                         actual: other.data_type(),
                     });
                 }
@@ -967,6 +1078,42 @@ impl ExecutionService {
                     });
                 };
                 Value::Str(s.trim().to_string())
+            }
+            RuntimeBuiltin::Keysf => {
+                let Value::Dict(dict) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "keysf",
+                        expected: "dict",
+                        actual: args[0].data_type(),
+                    });
+                };
+                let keys = dict
+                    .inner
+                    .lock()
+                    .expect("dict lock poisoned")
+                    .order
+                    .iter()
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                Value::List(ListData::new(dict.key_type.clone(), keys))
+            }
+            RuntimeBuiltin::Valuesf => {
+                let Value::Dict(dict) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "valuesf",
+                        expected: "dict",
+                        actual: args[0].data_type(),
+                    });
+                };
+                let values = dict
+                    .inner
+                    .lock()
+                    .expect("dict lock poisoned")
+                    .order
+                    .iter()
+                    .map(|(_, v)| v.clone())
+                    .collect();
+                Value::List(ListData::new(dict.val_type.clone(), values))
             }
         };
 
@@ -1112,6 +1259,8 @@ fn builtin_name(func: RuntimeBuiltin) -> &'static str {
         RuntimeBuiltin::Splitf => "splitf",
         RuntimeBuiltin::Joinf => "joinf",
         RuntimeBuiltin::Trimf => "trimf",
+        RuntimeBuiltin::Keysf => "keysf",
+        RuntimeBuiltin::Valuesf => "valuesf",
     }
 }
 
@@ -1252,6 +1401,8 @@ fn compare_values(op: RuntimeCompareOp, lhs: &Value, rhs: &Value) -> Result<bool
                 }
                 found
             }
+            (needle, Value::Dict(dict)) => DictKey::from_value(needle)
+                .is_some_and(|dk| dict.inner.lock().expect("dict lock poisoned").get(&dk).is_some()),
             _ => {
                 return Err(RuntimeError::InvalidOperatorTypes {
                     op: compare_op_symbol(op),

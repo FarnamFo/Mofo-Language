@@ -592,6 +592,17 @@ impl<'a> ParseCursor<'a> {
                 self.expect(&Token::BracketClose, "Expected ']' after list element type.")?;
                 Ok(format!("list[{}]", inner))
             }
+            Some(Token::Identifier(id)) if id == "dict" => {
+                self.consume();
+                self.expect(&Token::BracketOpen, "Expected '[' after 'dict' type.")?;
+                let key_ty =
+                    self.parse_type_annotation("Expected key type inside 'dict[K, V]'.")?;
+                self.expect(&Token::Comma, "Expected ',' between dict key and value types.")?;
+                let val_ty =
+                    self.parse_type_annotation("Expected value type inside 'dict[K, V]'.")?;
+                self.expect(&Token::BracketClose, "Expected ']' after dict value type.")?;
+                Ok(format!("dict[{}, {}]", key_ty, val_ty))
+            }
             _ => Err(self.error(missing_msg)),
         }
     }
@@ -963,6 +974,23 @@ impl<'a> ParseCursor<'a> {
                 self.expect(&Token::BracketClose, "Expected ']' after list elements.")?;
                 Ok(Spanned::new(Expression::ListLiteral(elements), span))
             }
+            Some(Token::BraceOpen) => {
+                self.consume(); // '{'
+                let mut entries = Vec::new();
+                while self.current_token() != Some(&Token::BraceClose) {
+                    let key = self.parse_expression()?;
+                    self.expect(&Token::Colon, "Expected ':' between dict key and value.")?;
+                    let value = self.parse_expression()?;
+                    entries.push((key, value));
+                    if self.current_token() == Some(&Token::Comma) {
+                        self.consume();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(&Token::BraceClose, "Expected '}' after dict entries.")?;
+                Ok(Spanned::new(Expression::DictLiteral(entries), span))
+            }
             Some(Token::Identifier(name)) => {
                 let ident = name.clone();
                 self.consume();
@@ -1019,7 +1047,9 @@ impl<'a> ParseCursor<'a> {
             | BuiltinFn::Absf
             | BuiltinFn::Lenf
             | BuiltinFn::Sortf
-            | BuiltinFn::Trimf => count == 1,
+            | BuiltinFn::Trimf
+            | BuiltinFn::Keysf
+            | BuiltinFn::Valuesf => count == 1,
             BuiltinFn::Popf | BuiltinFn::Splitf => count == 1 || count == 2,
             BuiltinFn::Powf => count == 2 || count == 3,
             BuiltinFn::Appendf | BuiltinFn::Joinf => count == 2,
@@ -1040,7 +1070,9 @@ impl<'a> ParseCursor<'a> {
             | BuiltinFn::Absf
             | BuiltinFn::Lenf
             | BuiltinFn::Sortf
-            | BuiltinFn::Trimf => "1",
+            | BuiltinFn::Trimf
+            | BuiltinFn::Keysf
+            | BuiltinFn::Valuesf => "1",
             BuiltinFn::Popf | BuiltinFn::Splitf => "1 or 2",
             BuiltinFn::Powf => "2 or 3",
             BuiltinFn::Appendf | BuiltinFn::Joinf => "2",

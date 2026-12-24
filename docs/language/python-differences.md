@@ -11,6 +11,7 @@ Mofo uses Python-like syntax and semantics for indentation, arithmetic, truthine
 | Math & bounds | `abs`, `pow`, `min`, `max`, `len`, `range` | `absf`, `powf`, `minf`, `maxf`, `lenf`, `rangef` |
 | List & string ops | `xs.append`, `pop`, `sort`, `split`, `join`, `strip` | `appendf`, `popf`, `sortf`, `splitf`, `joinf`, `trimf` |
 | Membership | `x in xs`, `x not in xs` | `x in xs`, `x not in xs` |
+| Dictionaries | `{"a": 1}`, `d.keys()`, `d.values()` | `d: dict[str, int] = {"a": 1}`, `keysf(d)`, `valuesf(d)` |
 | Slicing | `xs[a:b]`, `xs[::-1]` | `xs[a:b]`, `xs[::-1]` |
 | Assertions | `assert cond, msg` | `assertf(cond, msg)` (parentheses required) |
 | Function contracts | Not built in | `requires <bool>` / `ensures <bool>` |
@@ -21,7 +22,7 @@ Mofo uses Python-like syntax and semantics for indentation, arithmetic, truthine
 The following Python constructs are **not** part of Mofo:
 - `import` / `from ... import`
 - `class` definitions or method calls (`obj.method()`)
-- Dictionaries (`{}`), sets, and tuples (`(a, b)`)
+- Sets (`{1, 2}`) and tuples (`(a, b)`)
 - List comprehensions (`[x for x in xs]`)
 - `lambda` expressions, generators (`yield`), and decorators (`@`)
 - f-strings (`f"{x}"`) — use `strf(x)` with `+` instead

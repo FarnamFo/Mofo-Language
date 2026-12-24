@@ -10,9 +10,15 @@ pub enum DataType {
     Bool,
     Type,
     List(Box<DataType>),
+    Dict(Box<DataType>, Box<DataType>),
 }
 
 impl DataType {
+    /// Returns `true` when this type can serve as a `dict[K, V]` key (`str`, `int`, or `bool`).
+    pub fn is_valid_dict_key(&self) -> bool {
+        matches!(self, Self::Str | Self::Int | Self::Bool)
+    }
+
     /// Returns a human-readable type name string.
     pub fn as_string(&self) -> String {
         match self {
@@ -22,6 +28,7 @@ impl DataType {
             Self::Bool => "bool".to_string(),
             Self::Type => "type".to_string(),
             Self::List(inner) => format!("list[{}]", inner),
+            Self::Dict(k, v) => format!("dict[{}, {}]", k, v),
         }
     }
 }
@@ -35,6 +42,7 @@ impl fmt::Display for DataType {
             Self::Bool => f.write_str("bool"),
             Self::Type => f.write_str("type"),
             Self::List(inner) => write!(f, "list[{}]", inner),
+            Self::Dict(k, v) => write!(f, "dict[{}, {}]", k, v),
         }
     }
 }
@@ -43,7 +51,8 @@ impl FromStr for DataType {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
+        let trimmed = s.trim();
+        match trimmed {
             "str" => Ok(Self::Str),
             "int" => Ok(Self::Int),
             "float" => Ok(Self::Float),
@@ -54,8 +63,34 @@ impl FromStr for DataType {
                     let inner = Self::from_str(rest)?;
                     return Ok(Self::List(Box::new(inner)));
                 }
+                if let Some(rest) = other.strip_prefix("dict[").and_then(|r| r.strip_suffix(']')) {
+                    if let Some((raw_k, raw_v)) = split_top_level_comma(rest) {
+                        let key_type = Self::from_str(raw_k)?;
+                        if !key_type.is_valid_dict_key() {
+                            return Err(format!(
+                                "Unsupported dict key type '{}': keys must be 'str', 'int', or 'bool'.",
+                                key_type
+                            ));
+                        }
+                        let val_type = Self::from_str(raw_v)?;
+                        return Ok(Self::Dict(Box::new(key_type), Box::new(val_type)));
+                    }
+                }
                 Err(format!("Unsupported type '{}'.", other))
             }
         }
     }
+}
+
+fn split_top_level_comma(s: &str) -> Option<(&str, &str)> {
+    let mut depth = 0usize;
+    for (idx, ch) in s.char_indices() {
+        match ch {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => return Some((&s[..idx], &s[idx + 1..])),
+            _ => {}
+        }
+    }
+    None
 }

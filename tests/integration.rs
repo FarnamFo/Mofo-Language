@@ -1812,3 +1812,115 @@ fn test_milestone14_static_and_runtime_errors() {
         .to_string()
         .contains("Invalid argument type for joinf(): expected 'list[str]', got 'list[int]'."));
 }
+
+#[test]
+fn test_typed_dicts_operations_iteration_and_contracts() {
+    let source = "\
+def add_score(board: dict[str, int], player: str, delta: int):
+    requires delta >= 0
+    ensures player in board
+    if player in board:
+        board[player] += delta
+    else:
+        board[player] = delta
+
+scores: dict[str, int] = {\"alice\": 10}
+add_score(scores, \"alice\", 5)
+add_score(scores, \"bob\", 12)
+empty_map: dict[int, bool] = {}
+empty_map[1] = True
+
+groups: dict[str, list[int]] = {\"evens\": [2, 4], \"empty\": []}
+appendf(groups[\"empty\"], 9)
+
+printf(scores)
+printf(lenf(scores))
+printf(keysf(scores))
+printf(valuesf(scores))
+printf(empty_map)
+printf(groups[\"empty\"])
+printf(\"bob\" in scores)
+printf(\"eve\" not in scores)
+printf(typef(scores))
+
+for k in scores:
+    printf(k + \"=\" + strf(scores[k]))";
+
+    let output = run_source_captured(source).expect("dict operations should succeed");
+    assert_eq!(
+        output,
+        vec![
+            "{'alice': 15, 'bob': 12}",
+            "2",
+            "['alice', 'bob']",
+            "[15, 12]",
+            "{1: True}",
+            "[9]",
+            "True",
+            "True",
+            "<class 'dict[str, int]'>",
+            "alice=15",
+            "bob=12",
+        ]
+    );
+}
+
+#[test]
+fn test_dict_static_and_runtime_errors() {
+    let empty_untyped = run_source_captured("printf({})")
+        .expect_err("untyped empty dict literal must fail typecheck");
+    assert!(empty_untyped
+        .to_string()
+        .contains("Cannot infer key/value types of empty dict literal '{}'"));
+
+    let bad_key_decl = run_source_captured("d: dict[float, int] = {}")
+        .expect_err("float dict key must fail typecheck");
+    assert!(bad_key_decl
+        .to_string()
+        .contains("Unsupported dict key type 'float'"));
+
+    let bad_key_literal = run_source_captured("d: dict[list[int], int] = {[1]: 2}")
+        .expect_err("list dict key must fail typecheck");
+    assert!(bad_key_literal
+        .to_string()
+        .contains("Unsupported type")
+        || bad_key_literal
+            .to_string()
+            .contains("Unsupported dict key type"));
+
+    let mismatch_val = run_source_captured("d: dict[str, int] = {\"a\": \"bad\"}")
+        .expect_err("mismatched dict value must fail typecheck");
+    assert!(mismatch_val
+        .to_string()
+        .contains("Dict value type mismatch: expected 'int', got 'str'."));
+
+    let mismatch_lookup = run_source_captured("d: dict[str, int] = {\"a\": 1}\nprintf(d[42])")
+        .expect_err("wrong dict key lookup must fail typecheck");
+    assert!(mismatch_lookup
+        .to_string()
+        .contains("Dict key must be 'str', got 'int'."));
+
+    let mismatch_assign = run_source_captured("d: dict[str, int] = {\"a\": 1}\nd[\"b\"] = \"x\"")
+        .expect_err("wrong dict value assign must fail typecheck");
+    assert!(mismatch_assign
+        .to_string()
+        .contains("Type mismatch in dict assignment: expected 'int', got 'str'."));
+
+    let bad_in_key = run_source_captured("d: dict[str, int] = {\"a\": 1}\nprintf(1 in d)")
+        .expect_err("wrong key type for in dict must fail typecheck");
+    assert!(bad_in_key
+        .to_string()
+        .contains("Cannot check 'int' key membership in 'dict[str, int]'."));
+
+    let missing_key = run_source_captured("d: dict[str, int] = {\"a\": 1}\nprintf(d[\"missing\"])")
+        .expect_err("missing key lookup must fail at runtime");
+    assert_eq!(missing_key.to_string(), "Execution Error: KeyError: missing");
+
+    let missing_compound =
+        run_source_captured("d: dict[str, int] = {\"a\": 1}\nd[\"missing\"] += 1")
+            .expect_err("compound assign on missing key must fail at runtime");
+    assert_eq!(
+        missing_compound.to_string(),
+        "Execution Error: KeyError: missing"
+    );
+}

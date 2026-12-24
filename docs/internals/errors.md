@@ -21,6 +21,7 @@ Every Mofo failure maps to a canonical `stage` and `error_type` returned by both
 | `AssertionError` | Failed `assertf(...)` statement |
 | `ZeroDivisionError` | Runtime `/`, `//`, `%`, or 3-arg `powf(..., 0)` division/modulo by zero |
 | `IndexError` | Dynamic out-of-bounds index on `list[T]` or `str` |
+| `KeyError` | Missing key lookup or compound update on `dict[K, V]` |
 | `ValueError` | Invalid numeric conversion (`intf`, `floatf`), empty `minf`/`maxf`, zero `rangef` step, or negative base fractional power |
 | `OverflowError` | Integer arithmetic overflow |
 | `RecursionError` | Call stack exceeded maximum recursion depth (`64`) |

@@ -1,7 +1,88 @@
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use crate::shared::enums::DataType;
+
+/// Hashable key wrapper for runtime `dict[K, V]` lookups.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum DictKey {
+    Str(String),
+    Int(i64),
+    Bool(bool),
+}
+
+impl DictKey {
+    pub fn from_value(value: &Value) -> Option<Self> {
+        match value {
+            Value::Str(s) => Some(Self::Str(s.clone())),
+            Value::Int(n) => Some(Self::Int(*n)),
+            Value::Bool(b) => Some(Self::Bool(*b)),
+            _ => None,
+        }
+    }
+}
+
+/// Insertion-ordered backing store for runtime `dict[K, V]`.
+#[derive(Debug, Clone, Default)]
+pub struct DictInner {
+    pub order: Vec<(Value, Value)>,
+    pub index: HashMap<DictKey, usize>,
+}
+
+impl DictInner {
+    pub fn get(&self, key: &DictKey) -> Option<&Value> {
+        self.index.get(key).map(|&pos| &self.order[pos].1)
+    }
+
+    pub fn insert(&mut self, key_val: Value, dict_key: DictKey, val: Value) {
+        if let Some(&pos) = self.index.get(&dict_key) {
+            self.order[pos].1 = val;
+        } else {
+            let pos = self.order.len();
+            self.index.insert(dict_key, pos);
+            self.order.push((key_val, val));
+        }
+    }
+}
+
+/// Shared mutable dictionary payload with optional static key/value metadata.
+#[derive(Debug, Clone)]
+pub struct DictData {
+    pub key_type: Option<DataType>,
+    pub val_type: Option<DataType>,
+    pub inner: Arc<Mutex<DictInner>>,
+}
+
+impl DictData {
+    pub fn new(key_type: Option<DataType>, val_type: Option<DataType>) -> Self {
+        Self {
+            key_type,
+            val_type,
+            inner: Arc::new(Mutex::new(DictInner::default())),
+        }
+    }
+}
+
+impl PartialEq for DictData {
+    fn eq(&self, other: &Self) -> bool {
+        let lhs = self.inner.lock().expect("dict lock poisoned");
+        let rhs = other.inner.lock().expect("dict lock poisoned");
+        if lhs.order.len() != rhs.order.len() {
+            return false;
+        }
+        for (k, v) in &lhs.order {
+            let Some(dk) = DictKey::from_value(k) else {
+                return false;
+            };
+            match rhs.get(&dk) {
+                Some(rv) if rv == v => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+}
 
 /// Shared mutable list payload with optional static element type metadata.
 #[derive(Debug, Clone)]
@@ -36,6 +117,7 @@ pub enum Value {
     Bool(bool),
     Type(DataType),
     List(ListData),
+    Dict(DictData),
 }
 
 impl Value {
@@ -59,10 +141,28 @@ impl Value {
                     DataType::List(Box::new(inferred))
                 }
             }
+            Self::Dict(dict) => {
+                if let (Some(k), Some(v)) = (&dict.key_type, &dict.val_type) {
+                    DataType::Dict(Box::new(k.clone()), Box::new(v.clone()))
+                } else {
+                    let guard = dict.inner.lock().expect("dict lock poisoned");
+                    let k = guard
+                        .order
+                        .first()
+                        .map(|(k, _)| k.data_type())
+                        .unwrap_or(DataType::Str);
+                    let v = guard
+                        .order
+                        .first()
+                        .map(|(_, v)| v.data_type())
+                        .unwrap_or(DataType::Type);
+                    DataType::Dict(Box::new(k), Box::new(v))
+                }
+            }
         }
     }
 
-    /// Evaluates Python-like truthiness (`False`, `0`, `0.0`, `""`, and `[]` are falsy).
+    /// Evaluates Python-like truthiness (`False`, `0`, `0.0`, `""`, `[]`, and `{}` are falsy).
     pub fn is_truthy(&self) -> bool {
         match self {
             Self::Bool(b) => *b,
@@ -71,16 +171,33 @@ impl Value {
             Self::Str(s) => !s.is_empty(),
             Self::Type(_) => true,
             Self::List(list) => !list.items.lock().expect("list lock poisoned").is_empty(),
+            Self::Dict(dict) => !dict.inner.lock().expect("dict lock poisoned").order.is_empty(),
         }
     }
 
-    /// Annotates an empty or untyped list with its declared element type.
+    /// Annotates an empty or untyped collection with its declared static element/key-value types.
     pub fn apply_expected_type(&mut self, expected: &DataType) {
-        if let (Self::List(list), DataType::List(inner)) = (self, expected) {
-            if list.elem_type.is_none() {
+        match (self, expected) {
+            (Self::List(list), DataType::List(inner)) if list.elem_type.is_none() => {
                 list.elem_type = Some((**inner).clone());
             }
+            (Self::Dict(dict), DataType::Dict(k, v)) => {
+                if dict.key_type.is_none() {
+                    dict.key_type = Some((**k).clone());
+                }
+                if dict.val_type.is_none() {
+                    dict.val_type = Some((**v).clone());
+                }
+            }
+            _ => {}
         }
+    }
+}
+
+fn fmt_repr(value: &Value, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match value {
+        Value::Str(s) => write!(f, "'{}'", s),
+        other => write!(f, "{}", other),
     }
 }
 
@@ -112,12 +229,22 @@ impl fmt::Display for Value {
                     if i > 0 {
                         f.write_str(", ")?;
                     }
-                    match item {
-                        Self::Str(s) => write!(f, "'{}'", s)?,
-                        other => write!(f, "{}", other)?,
-                    }
+                    fmt_repr(item, f)?;
                 }
                 f.write_str("]")
+            }
+            Self::Dict(dict) => {
+                let guard = dict.inner.lock().expect("dict lock poisoned");
+                f.write_str("{")?;
+                for (i, (k, v)) in guard.order.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    fmt_repr(k, f)?;
+                    f.write_str(": ")?;
+                    fmt_repr(v, f)?;
+                }
+                f.write_str("}")
             }
         }
     }

@@ -15,8 +15,9 @@ Mofo is a **statically typed**, **Python-inspired**, **indentation-scoped** inte
 - `bool` — boolean (`True`, `False`)
 - `type` — first-class type tag returned by `typef(x)`
 - `list[T]` — homogeneous mutable list (`list[int]`, `list[str]`, `list[float]`, `list[bool]`, nested `list[list[int]]`)
+- `dict[K, V]` — insertion-ordered homogeneous mutable dictionary (`K` in `str | int | bool`, e.g., `dict[str, int]`, `dict[str, list[int]]`)
 
-> **Important:** Empty list literals `[]` require an explicit typed target (`xs: list[int] = []` or typed return/parameter); untyped `printf([])` fails static type checking.
+> **Important:** Empty literals `[]` and `{}` require an explicit typed target (`xs: list[int] = []`, `d: dict[str, int] = {}`, or typed return/parameter); untyped `printf([])` or `printf({})` fails static type checking.
 
 ### Declarations & Reassignment
 Every variable **must** be declared with an explicit type annotation before use:
@@ -43,7 +44,7 @@ items[-1] += 10
 - `if <cond>:` / `elif <cond>:` / `else:`
 - `while <cond>:`
 - `for i in rangef(stop):` / `rangef(start, stop[, step]):`
-- `for item in items:` (supports `list[T]` and `str`)
+- `for item in items:` (supports `list[T]`, `dict[K, V]` keys, and `str`)
 - Loop controls: `break`, `continue`, `pass`
 - Comments: `# inline or full-line`
 
@@ -79,7 +80,9 @@ Contract rules:
 | `absf(x)` | Absolute value (`int` or `float`) |
 | `powf(base, exp[, mod])` | Exponentiation (3-arg modular exponentiation for ints) |
 | `minf(a, ...)` / `maxf(a, ...)` | Minimum / maximum across 2+ args (or a list) |
-| `lenf(x) -> int` | Length of `str` or `list[T]` |
+| `lenf(x) -> int` | Length of `str`, `list[T]`, or `dict[K, V]` |
+| `keysf(d) -> list[K]` | Insertion-ordered keys list of `dict[K, V]` |
+| `valuesf(d) -> list[V]` | Insertion-ordered values list of `dict[K, V]` |
 | `appendf(items, val)` | Appends `val` to mutable `list[T]` in place (statement) |
 | `popf(items[, idx]) -> T` | Removes and returns item at `idx` (default `-1`) |
 | `sortf(items)` | Sorts `list[int \| float \| str \| bool]` in place (statement) |
@@ -90,11 +93,11 @@ Contract rules:
 
 ### Common Python Pitfalls to Avoid (Unsupported in Mofo)
 - Do **NOT** omit `: type` on initial variable declarations (`x = 1` fails to parse).
-- Do **NOT** use Python names without `f`: use `printf`, `inputf`, `typef`, `intf`, `floatf`, `strf`, `boolf`, `absf`, `powf`, `minf`, `maxf`, `lenf`, `appendf`, `popf`, `sortf`, `splitf`, `joinf`, `trimf`, `rangef`, and `assertf(...)`.
+- Do **NOT** use Python names without `f`: use `printf`, `inputf`, `typef`, `intf`, `floatf`, `strf`, `boolf`, `absf`, `powf`, `minf`, `maxf`, `lenf`, `keysf`, `valuesf`, `appendf`, `popf`, `sortf`, `splitf`, `joinf`, `trimf`, `rangef`, and `assertf(...)`.
 - Do **NOT** use bare `assert cond` — always write `assertf(cond)` or `assertf(cond, "msg")`.
 - Do **NOT** call methods like `items.append(x)` — use `appendf(items, x)`.
 - Do **NOT** use tabs for indentation — use 4 spaces per block.
-- Unsupported syntax: `import`, `class`, `dict` (`{}`), `tuple`, list comprehensions, `lambda`, f-strings (`f"{x}"`), `try`/`except`, default parameter values.
+- Unsupported syntax: `import`, `class`, sets (`{1, 2}`), `tuple`, list comprehensions, `lambda`, f-strings (`f"{x}"`), `try`/`except`, default parameter values.
 
 ---
 

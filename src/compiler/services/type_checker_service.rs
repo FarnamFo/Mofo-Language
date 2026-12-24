@@ -231,8 +231,9 @@ impl TypeEnv {
                 value,
             } => {
                 let target_type = self.require_value(target, None)?;
-                let elem_type = match target_type {
-                    ExprType::Exact(DataType::List(inner)) => *inner,
+                let (key_type, val_type, is_dict) = match target_type {
+                    ExprType::Exact(DataType::List(inner)) => (DataType::Int, *inner, false),
+                    ExprType::Exact(DataType::Dict(k, v)) => (*k, *v, true),
                     ExprType::Exact(other) => {
                         return Err(CompileError::type_error(
                             format!("'{}' object does not support item assignment.", other),
@@ -240,42 +241,54 @@ impl TypeEnv {
                         ));
                     }
                     ExprType::Dynamic => {
-                        self.require_value(index, Some(&DataType::Int))?;
+                        self.require_value(index, None)?;
                         self.require_value(value, None)?;
                         return Ok(());
                     }
                 };
 
-                let idx_type = self.require_value(index, Some(&DataType::Int))?;
-                if !idx_type.matches_expected(&DataType::Int) {
-                    return Err(CompileError::type_error(
-                        format!("List index must be 'int', got '{}'.", idx_type.label()),
-                        index.span.or(stmt.span),
-                    ));
+                let idx_type = self.require_value(index, Some(&key_type))?;
+                if !idx_type.matches_expected(&key_type) {
+                    let msg = if is_dict {
+                        format!(
+                            "Dict key must be '{}', got '{}'.",
+                            key_type,
+                            idx_type.label()
+                        )
+                    } else {
+                        format!("List index must be 'int', got '{}'.", idx_type.label())
+                    };
+                    return Err(CompileError::type_error(msg, index.span.or(stmt.span)));
                 }
 
-                let expected_rhs = if op.is_none() { Some(&elem_type) } else { None };
+                let expected_rhs = if op.is_none() { Some(&val_type) } else { None };
                 let rhs = self.require_value(value, expected_rhs)?;
                 let resulting = match op {
                     None => rhs,
                     Some(bin_op) => check_binary_types(
                         *bin_op,
-                        ExprType::Exact(elem_type.clone()),
+                        ExprType::Exact(val_type.clone()),
                         rhs,
                         value,
                         stmt.span,
                     )?,
                 };
 
-                if !resulting.matches_expected(&elem_type) {
-                    return Err(CompileError::type_error(
+                if !resulting.matches_expected(&val_type) {
+                    let msg = if is_dict {
+                        format!(
+                            "Type mismatch in dict assignment: expected '{}', got '{}'.",
+                            val_type,
+                            resulting.label()
+                        )
+                    } else {
                         format!(
                             "Type mismatch in list element assignment: expected '{}', got '{}'.",
-                            elem_type,
+                            val_type,
                             resulting.label()
-                        ),
-                        value.span.or(stmt.span),
-                    ));
+                        )
+                    };
+                    return Err(CompileError::type_error(msg, value.span.or(stmt.span)));
                 }
                 Ok(())
             }
@@ -339,6 +352,7 @@ impl TypeEnv {
                 let iter_type = self.require_value(iterable, None)?;
                 let elem_type = match iter_type {
                     ExprType::Exact(DataType::List(inner)) => *inner,
+                    ExprType::Exact(DataType::Dict(key, _)) => *key,
                     ExprType::Exact(DataType::Str) => DataType::Str,
                     other => {
                         return Err(CompileError::type_error(
@@ -562,15 +576,27 @@ impl TypeEnv {
             Expression::FloatLiteral(_) => Ok(Some(ExprType::Exact(DataType::Float))),
             Expression::BoolLiteral(_) => Ok(Some(ExprType::Exact(DataType::Bool))),
             Expression::ListLiteral(items) => self.check_list_literal(items, expected, expr.span),
+            Expression::DictLiteral(entries) => self.check_dict_literal(entries, expected, expr.span),
             Expression::Index { target, index } => {
                 let target_type = self.require_value(target, None)?;
-                let idx_type = self.require_value(index, Some(&DataType::Int))?;
-                if !idx_type.matches_expected(&DataType::Int) {
-                    return Err(CompileError::type_error(
-                        format!("Index must be 'int', got '{}'.", idx_type.label()),
-                        index.span.or(expr.span),
-                    ));
+                let expected_idx = match &target_type {
+                    ExprType::Exact(DataType::Dict(k, _)) => Some(k.as_ref()),
+                    ExprType::Exact(_) => Some(&DataType::Int),
+                    ExprType::Dynamic => None,
+                };
+                let idx_type = self.require_value(index, expected_idx)?;
+
+                if let Some(exp_idx) = expected_idx {
+                    if !idx_type.matches_expected(exp_idx) {
+                        let msg = if matches!(target_type, ExprType::Exact(DataType::Dict(_, _))) {
+                            format!("Dict key must be '{}', got '{}'.", exp_idx, idx_type.label())
+                        } else {
+                            format!("Index must be 'int', got '{}'.", idx_type.label())
+                        };
+                        return Err(CompileError::type_error(msg, index.span.or(expr.span)));
+                    }
                 }
+
                 if let Expression::ListLiteral(items) = &target.node {
                     if let Some(ConstVal::Int(idx)) = eval_const_expr(index) {
                         let len = items.len() as i64;
@@ -587,6 +613,7 @@ impl TypeEnv {
                 }
                 match target_type {
                     ExprType::Exact(DataType::List(inner)) => Ok(Some(ExprType::Exact(*inner))),
+                    ExprType::Exact(DataType::Dict(_, val)) => Ok(Some(ExprType::Exact(*val))),
                     ExprType::Exact(DataType::Str) => Ok(Some(ExprType::Exact(DataType::Str))),
                     ExprType::Dynamic => Ok(Some(ExprType::Dynamic)),
                     other => Err(CompileError::type_error(
@@ -772,6 +799,120 @@ impl TypeEnv {
         Ok(Some(ExprType::Exact(DataType::List(Box::new(elem_type)))))
     }
 
+    fn check_dict_literal(
+        &mut self,
+        entries: &[(Spanned<Expression>, Spanned<Expression>)],
+        expected: Option<&DataType>,
+        span: Option<Span>,
+    ) -> Result<Option<ExprType>, CompileError> {
+        let (expected_k, expected_v) = match expected {
+            Some(DataType::Dict(k, v)) => (Some(k.as_ref()), Some(v.as_ref())),
+            _ => (None, None),
+        };
+
+        if entries.is_empty() {
+            let (Some(k), Some(v)) = (expected_k, expected_v) else {
+                return Err(CompileError::type_error(
+                    "Cannot infer key/value types of empty dict literal '{}'; declare it with 'dict[K, V]'.",
+                    span,
+                ));
+            };
+            return Ok(Some(ExprType::Exact(DataType::Dict(
+                Box::new(k.clone()),
+                Box::new(v.clone()),
+            ))));
+        }
+
+        let first_k = self.require_value(&entries[0].0, expected_k)?;
+        let key_type = match (expected_k, first_k) {
+            (Some(exp), actual) => {
+                if !actual.matches_expected(exp) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Dict key type mismatch: expected '{}', got '{}'.",
+                            exp,
+                            actual.label()
+                        ),
+                        entries[0].0.span.or(span),
+                    ));
+                }
+                exp.clone()
+            }
+            (None, ExprType::Exact(dt)) => {
+                if !dt.is_valid_dict_key() {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Unsupported dict key type '{}': keys must be 'str', 'int', or 'bool'.",
+                            dt
+                        ),
+                        entries[0].0.span.or(span),
+                    ));
+                }
+                dt
+            }
+            (None, ExprType::Dynamic) => {
+                return Err(CompileError::type_error(
+                    "Cannot infer dict key type from dynamic expression.",
+                    entries[0].0.span.or(span),
+                ));
+            }
+        };
+
+        let first_v = self.require_value(&entries[0].1, expected_v)?;
+        let val_type = match (expected_v, first_v) {
+            (Some(exp), actual) => {
+                if !actual.matches_expected(exp) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Dict value type mismatch: expected '{}', got '{}'.",
+                            exp,
+                            actual.label()
+                        ),
+                        entries[0].1.span.or(span),
+                    ));
+                }
+                exp.clone()
+            }
+            (None, ExprType::Exact(dt)) => dt,
+            (None, ExprType::Dynamic) => {
+                return Err(CompileError::type_error(
+                    "Cannot infer dict value type from dynamic expression.",
+                    entries[0].1.span.or(span),
+                ));
+            }
+        };
+
+        for (k_expr, v_expr) in &entries[1..] {
+            let actual_k = self.require_value(k_expr, Some(&key_type))?;
+            if !actual_k.matches_expected(&key_type) {
+                return Err(CompileError::type_error(
+                    format!(
+                        "Dict key type mismatch: expected '{}', got '{}'.",
+                        key_type,
+                        actual_k.label()
+                    ),
+                    k_expr.span.or(span),
+                ));
+            }
+            let actual_v = self.require_value(v_expr, Some(&val_type))?;
+            if !actual_v.matches_expected(&val_type) {
+                return Err(CompileError::type_error(
+                    format!(
+                        "Dict value type mismatch: expected '{}', got '{}'.",
+                        val_type,
+                        actual_v.label()
+                    ),
+                    v_expr.span.or(span),
+                ));
+            }
+        }
+
+        Ok(Some(ExprType::Exact(DataType::Dict(
+            Box::new(key_type),
+            Box::new(val_type),
+        ))))
+    }
+
     fn check_builtin(
         &mut self,
         func: BuiltinFn,
@@ -839,11 +980,12 @@ impl TypeEnv {
             BuiltinFn::Boolf => ExprType::Exact(DataType::Bool),
             BuiltinFn::Lenf => {
                 match &arg_types[0] {
-                    ExprType::Exact(DataType::Str | DataType::List(_)) | ExprType::Dynamic => {}
+                    ExprType::Exact(DataType::Str | DataType::List(_) | DataType::Dict(_, _))
+                    | ExprType::Dynamic => {}
                     other => {
                         return Err(CompileError::type_error(
                             format!(
-                                "Invalid argument type for lenf(): expected 'str or list', got '{}'.",
+                                "Invalid argument type for lenf(): expected 'str, list, or dict', got '{}'.",
                                 other.label()
                             ),
                             args[0].span.or(span),
@@ -1038,6 +1180,36 @@ impl TypeEnv {
                 }
                 ExprType::Exact(DataType::Str)
             }
+            BuiltinFn::Keysf => match &arg_types[0] {
+                ExprType::Exact(DataType::Dict(k, _)) => {
+                    ExprType::Exact(DataType::List(k.clone()))
+                }
+                ExprType::Dynamic => ExprType::Dynamic,
+                other => {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for keysf(): expected 'dict[K, V]', got '{}'.",
+                            other.label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+            },
+            BuiltinFn::Valuesf => match &arg_types[0] {
+                ExprType::Exact(DataType::Dict(_, v)) => {
+                    ExprType::Exact(DataType::List(v.clone()))
+                }
+                ExprType::Dynamic => ExprType::Dynamic,
+                other => {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for valuesf(): expected 'dict[K, V]', got '{}'.",
+                            other.label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+            },
             BuiltinFn::Appendf | BuiltinFn::Sortf => unreachable!("handled above"),
         };
 
@@ -1132,6 +1304,19 @@ fn check_compare_types(
                         format!(
                             "Cannot check '{}' membership in 'list[{}]'.",
                             l, inner
+                        ),
+                        span,
+                    ))
+                }
+            }
+            (ExprType::Exact(l), ExprType::Exact(DataType::Dict(k, v))) => {
+                if l == k.as_ref() {
+                    Ok(())
+                } else {
+                    Err(CompileError::type_error(
+                        format!(
+                            "Cannot check '{}' key membership in 'dict[{}, {}]'.",
+                            l, k, v
                         ),
                         span,
                     ))

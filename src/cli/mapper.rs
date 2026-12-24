@@ -116,6 +116,12 @@ fn map_expression(expr: Spanned<Expression>) -> EvalExpr {
         Expression::ListLiteral(items) => {
             EvalExpr::ListLiteral(items.into_iter().map(map_expression).collect())
         }
+        Expression::DictLiteral(entries) => EvalExpr::DictLiteral(
+            entries
+                .into_iter()
+                .map(|(k, v)| (map_expression(k), map_expression(v)))
+                .collect(),
+        ),
         Expression::Index { target, index } => EvalExpr::Index {
             target: Box::new(map_expression(*target)),
             index: Box::new(map_expression(*index)),
@@ -226,5 +232,7 @@ fn map_builtin(func: BuiltinFn) -> RuntimeBuiltin {
         BuiltinFn::Splitf => RuntimeBuiltin::Splitf,
         BuiltinFn::Joinf => RuntimeBuiltin::Joinf,
         BuiltinFn::Trimf => RuntimeBuiltin::Trimf,
+        BuiltinFn::Keysf => RuntimeBuiltin::Keysf,
+        BuiltinFn::Valuesf => RuntimeBuiltin::Valuesf,
     }
 }

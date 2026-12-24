@@ -68,6 +68,8 @@ pub enum BuiltinFn {
     Splitf,
     Joinf,
     Trimf,
+    Keysf,
+    Valuesf,
 }
 
 impl BuiltinFn {
@@ -91,6 +93,8 @@ impl BuiltinFn {
             "splitf" => Some(Self::Splitf),
             "joinf" => Some(Self::Joinf),
             "trimf" => Some(Self::Trimf),
+            "keysf" => Some(Self::Keysf),
+            "valuesf" => Some(Self::Valuesf),
             _ => None,
         }
     }
@@ -114,6 +118,8 @@ impl BuiltinFn {
             Self::Splitf => "splitf",
             Self::Joinf => "joinf",
             Self::Trimf => "trimf",
+            Self::Keysf => "keysf",
+            Self::Valuesf => "valuesf",
         }
     }
 }
@@ -197,6 +203,7 @@ pub enum Expression {
     FloatLiteral(f64),
     BoolLiteral(bool),
     ListLiteral(Vec<Spanned<Expression>>),
+    DictLiteral(Vec<(Spanned<Expression>, Spanned<Expression>)>),
     Index {
         target: Box<Spanned<Expression>>,
         index: Box<Spanned<Expression>>,

@@ -282,6 +282,16 @@ impl<'a> LexCursor<'a> {
                     self.paren_depth = self.paren_depth.saturating_sub(1);
                     Token::BracketClose
                 }
+                '{' => {
+                    self.advance(ch);
+                    self.paren_depth += 1;
+                    Token::BraceOpen
+                }
+                '}' => {
+                    self.advance(ch);
+                    self.paren_depth = self.paren_depth.saturating_sub(1);
+                    Token::BraceClose
+                }
                 '+' => {
                     self.advance(ch);
                     if self.consume_if('=') {

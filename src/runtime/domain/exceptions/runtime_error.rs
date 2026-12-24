@@ -46,6 +46,7 @@ pub enum RuntimeError {
     },
     AssertionError(String),
     IndexError(String),
+    KeyError(String),
     RecursionLimitExceeded,
     InvalidOperatorTypes {
         op: &'static str,
@@ -93,6 +94,7 @@ impl RuntimeError {
             Self::PostconditionError { .. } => "PostconditionError",
             Self::AssertionError(_) => "AssertionError",
             Self::IndexError(_) => "IndexError",
+            Self::KeyError(_) => "KeyError",
             Self::RecursionLimitExceeded => "RecursionError",
             Self::OutputFailure(_) => "OutputFailure",
             Self::InputFailure(_) => "InputFailure",
@@ -162,6 +164,7 @@ impl fmt::Display for RuntimeError {
             ),
             Self::AssertionError(msg) => write!(f, "AssertionError: {}", msg),
             Self::IndexError(msg) => write!(f, "IndexError: {}", msg),
+            Self::KeyError(msg) => write!(f, "KeyError: {}", msg),
             Self::RecursionLimitExceeded => {
                 write!(f, "RecursionError: maximum recursion depth exceeded")
             }

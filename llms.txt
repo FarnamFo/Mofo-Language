@@ -1,8 +1,8 @@
 # mofo@0.5.0 | AI-SPEC (indent=4sp;NO tabs;comments=#)
 
 ## TYPES
-T := str | int(i64) | float(f64) | bool(True|False) | type | list[T]
-empty `[]` requires typed target(decl/param/ret); list=mut_ref; str=immut
+T := str | int(i64) | float(f64) | bool(True|False) | type | list[T] | dict[K,V]
+K := str|int|bool; empty `[]`/`{}` require typed target; list/dict=mut_ref; str=immut
 
 ## GRAMMAR
 Decl    := id ":" T "=" Expr                      # :T MANDATORY on init
@@ -10,7 +10,7 @@ Assign  := (id | Expr"["Expr"]") ("="|"+="|"-="|"*="|"/="| "//="|"%="|"**=") Exp
 If      := "if" Expr ":" NL Block ("elif" Expr ":" NL Block)* ("else:" NL Block)?
 While   := "while" Expr ":" NL Block
 ForRng  := "for" id "in" "rangef(" Expr ("," Expr ("," Expr)?)? "):" NL Block
-ForEach := "for" id "in" (list[T]|str) ":" NL Block
+ForEach := "for" id "in" (list[T]|dict[K,V]|str) ":" NL Block
 LoopCtl := "break" | "continue" | "pass"
 Fn      := "def" id "(" [id":"T ("," id":"T)*] ")" ["->" T] ":" NL Cnt* Stmt+
 Cnt     := ("requires" | "ensures") BoolExpr      # top of def; `result`:ret_T in ensures iff ->T
@@ -20,7 +20,7 @@ Stmt    := Decl|Assign|If|While|ForRng|ForEach|LoopCtl|Fn|Ret|Expr
 
 ## OPS & SEMANTICS
 Arith   := + - * / // % ** u+ u-  # / -> float always; //,% = Py floor; int+float -> float; + concats str|list[T]
-Cmp     := == != < <= > >= in "not in"  # Py-chained short-circuit -> bool; `in` works on str & list[T]
+Cmp     := == != < <= > >= in "not in"  # Py-chained short-circuit -> bool; `in` works on str,list[T],dict[K,V]
 Logic   := and or not                      # short-circuit value; falsy={False,0,0.0,"",[]}
 Index   := target"["int"]"                 # i<0 -> len+i; literal-list oob rejected statically
 Slice   := target"["[int]":"[int][":"[int]]"]" # new str|list[T]; step==0 rejected statically
@@ -28,13 +28,14 @@ Slice   := target"["[int]":"[int][":"[int]]"]" # new str|list[T]; step==0 reject
 ## BUILTINS (*f suffix required)
 inputf(p?:str)->str | typef(x)->type | intf(x?)->int | floatf(x?)->float
 strf(x?)->str | boolf(x?)->bool | absf(n)->n | powf(b,e[,m])->num
-minf(a,b,...|list[T])->T | maxf(a,b,...|list[T])->T | lenf(str|list[T])->int
+minf(a,b,...|list[T])->T | maxf(a,b,...|list[T])->T | lenf(str|list[T]|dict[K,V])->int
 popf(xs:list[T],i?:int)->T | splitf(s:str,sep?:str)->list[str] | joinf(sep:str,xs:list[str])->str | trimf(s:str)->str
+keysf(d:dict[K,V])->list[K] | valuesf(d:dict[K,V])->list[V]
 # Statements (not exprs): printf(x), appendf(xs,v), sortf(xs), assertf(cond[,msg])
 
 ## BANNED PYTHONISMS (WILL FAIL)
-x=1(no type), print/input/type/int/float/str/bool/abs/pow/min/max/len/range/split/join/strip/pop/sort,
-xs.append(), bare `assert x`, import, class, dict/{}, tuple,
+x=1(no type), print/input/type/int/float/str/bool/abs/pow/min/max/len/range/split/join/strip/pop/sort/keys/values,
+xs.append(), bare `assert x`, import, class, set/tuple,
 comprehensions, lambda, f"...", try/except, default params, \t indentation
 
 ## CLI & JSON VERIFICATION
@@ -44,7 +45,7 @@ mofo --json <file.mofo>          # runs + captures printf lines in `output`
 JSON_OK  := {"ok":true,"command":"check|run|test","output"?:[],"summary"?:{total,passed,failed}}
 JSON_ERR := {"ok":false,"command":...,"file":...,"stage":"lex|parse|typecheck|runtime|test|io|cli","error_type":...,"line":n|null,"column":n|null,"message":...}
 STATIC_ERRS := non-bool contract | const-False requires/ensures | rangef(_,_,0) | [lit][const_oob]
-RUNTIME_ERRS := PreconditionError|PostconditionError|AssertionError|ZeroDivisionError|IndexError|ValueError|OverflowError|RecursionError(depth>64)
+RUNTIME_ERRS := PreconditionError|PostconditionError|AssertionError|ZeroDivisionError|IndexError|KeyError|ValueError|OverflowError|RecursionError(depth>64)
 
 ## MIN_EXAMPLE
 def clamp(v:int,lo:int,hi:int)->int:

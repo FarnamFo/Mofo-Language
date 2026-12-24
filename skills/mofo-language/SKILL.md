@@ -8,8 +8,8 @@ description: Write, static-check, contract-verify, and test Mofo Language (.mofo
 Use this skill whenever creating, editing, debugging, or testing `.mofo` source files.
 
 ## Quick Rules (Avoid Hallucinated Python)
-1. **Explicit types on declarations:** `name: type = value` (`str`, `int`, `float`, `bool`, `type`, `list[T]`).
-2. **`*f` built-in names:** `printf(x)`, `inputf([p])`, `typef(x)`, `intf(x)`, `floatf(x)`, `strf(x)`, `boolf(x)`, `absf(x)`, `powf(b, e[, m])`, `minf(...)`, `maxf(...)`, `lenf(x)`, `appendf(xs, v)`, `popf(xs[, i])`, `sortf(xs)`, `splitf(s[, sep])`, `joinf(sep, xs)`, `trimf(s)`, `rangef(...)`, and `assertf(cond[, msg])`.
+1. **Explicit types on declarations:** `name: type = value` (`str`, `int`, `float`, `bool`, `type`, `list[T]`, `dict[K, V]`).
+2. **`*f` built-in names:** `printf(x)`, `inputf([p])`, `typef(x)`, `intf(x)`, `floatf(x)`, `strf(x)`, `boolf(x)`, `absf(x)`, `powf(b, e[, m])`, `minf(...)`, `maxf(...)`, `lenf(x)`, `keysf(d)`, `valuesf(d)`, `appendf(xs, v)`, `popf(xs[, i])`, `sortf(xs)`, `splitf(s[, sep])`, `joinf(sep, xs)`, `trimf(s)`, `rangef(...)`, and `assertf(cond[, msg])`.
 3. **4-space indentation only:** Tabs trigger `IndentationError`.
 4. **Contracts at top of `def`:** Place `requires <bool>` and `ensures <bool>` (referencing `result` when `-> return_type` is set) immediately below `def ...:`.
 5. **Isolated tests:** Put unit tests in 0-parameter void functions named `def test_*():` using `assertf(...)`.
@@ -24,4 +24,4 @@ mofo --json path/to/file.mofo
 ```
 
 - If `"ok": false`, read `"stage"`, `"error_type"`, `"line"`, `"column"`, and `"message"`, fix the exact line/type/contract issue, and re-run.
-- Never assume Python standard library modules (`import`), classes, dicts, comprehensions, lambdas, or f-strings exist; Mofo intentionally keeps its grammar small, typed, and contract-checked.
+- Never assume Python standard library modules (`import`), classes, sets/tuples, comprehensions, lambdas, or f-strings exist; Mofo intentionally keeps its grammar small, typed, and contract-checked.

@@ -12,6 +12,7 @@
 - [Control Flow](language/control-flow.md)
 - [Functions & Recursion](language/functions.md)
 - [Typed Lists](language/lists.md)
+- [Typed Dictionaries](language/dicts.md)
 - [Design-by-Contract & Assertions](language/contracts.md)
 - [Built-in Functions Reference](language/builtins.md)
 - [Differences from Python](language/python-differences.md)
