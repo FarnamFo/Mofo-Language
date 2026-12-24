@@ -10,7 +10,7 @@ Mofo Language is a static-typed, interpreted programming language inspired by Py
 - **Static Typing**: Variables are declared with a type (e.g., `name: str = "value"`).
 - **Python-like Syntax**: Easy to read and write.
 - **Built-in `printf`, `inputf`, & `typef` Functions**: Print output, read user input, and inspect runtime types (`<class 'str'>`, `<class 'int'>`, `<class 'float'>`, `<class 'bool'>`, `<class 'type'>`).
-- **Variable Declaration and Usage**: Supports `str`, `int`, `float`, `bool`, and `type` static types.
+- **Variable Declaration and Usage**: Supports `str`, `int`, `float`, `bool`, `type`, and `list[T]` static types.
 
 ## Installation
 
@@ -197,6 +197,15 @@ Supports multi-line blocks (`if`, `while`, `for`, `def`), bare expression evalua
       return a // b
 
   assertf(safe_div(17, 5) == 3, "division check")
+  ```
+- **Typed Lists (`list[T]`, `lenf`, `appendf`)**:
+  Supports homogeneous typed lists, indexing (including negative indices), element reassignment, `for item in items:`, `lenf(x)`, and `appendf(items, value)`.
+  ```mofo
+  nums: list[int] = [10, 20, 30]
+  appendf(nums, 40)
+  nums[0] += 5
+  printf(lenf(nums))
+  printf(nums[-1])
   ```
 - **Printing (`printf`)**:
   ```mofo

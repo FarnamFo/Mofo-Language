@@ -34,6 +34,17 @@ fn map_statement(stmt: Spanned<ASTNode>) -> Instruction {
             op: op.map(map_binary_op),
             value: map_expression(value),
         },
+        ASTNode::IndexReassignment {
+            target,
+            index,
+            op,
+            value,
+        } => Instruction::IndexReassign {
+            target: map_expression(target),
+            index: map_expression(index),
+            op: op.map(map_binary_op),
+            value: map_expression(value),
+        },
         ASTNode::If {
             branches,
             else_body,
@@ -60,6 +71,15 @@ fn map_statement(stmt: Spanned<ASTNode>) -> Instruction {
         } => Instruction::ForRange {
             var_name,
             args: args.into_iter().map(map_expression).collect(),
+            body: body.into_iter().map(map_statement).collect(),
+        },
+        ASTNode::ForEach {
+            var_name,
+            iterable,
+            body,
+        } => Instruction::ForEach {
+            var_name,
+            iterable: map_expression(iterable),
             body: body.into_iter().map(map_statement).collect(),
         },
         ASTNode::FunctionDef {
@@ -93,6 +113,13 @@ fn map_expression(expr: Spanned<Expression>) -> EvalExpr {
         Expression::IntLiteral(value) => EvalExpr::IntLiteral(value),
         Expression::FloatLiteral(value) => EvalExpr::FloatLiteral(value),
         Expression::BoolLiteral(value) => EvalExpr::BoolLiteral(value),
+        Expression::ListLiteral(items) => {
+            EvalExpr::ListLiteral(items.into_iter().map(map_expression).collect())
+        }
+        Expression::Index { target, index } => EvalExpr::Index {
+            target: Box::new(map_expression(*target)),
+            index: Box::new(map_expression(*index)),
+        },
         Expression::Unary { op, operand } => EvalExpr::Unary {
             op: map_unary_op(op),
             operand: Box::new(map_expression(*operand)),
@@ -179,5 +206,7 @@ fn map_builtin(func: BuiltinFn) -> RuntimeBuiltin {
         BuiltinFn::Powf => RuntimeBuiltin::Powf,
         BuiltinFn::Minf => RuntimeBuiltin::Minf,
         BuiltinFn::Maxf => RuntimeBuiltin::Maxf,
+        BuiltinFn::Lenf => RuntimeBuiltin::Lenf,
+        BuiltinFn::Appendf => RuntimeBuiltin::Appendf,
     }
 }

@@ -127,6 +127,9 @@ impl<'a> ParseCursor<'a> {
             self.current_token(),
             Some(
                 Token::KeywordPrintf
+                    | Token::KeywordAssertf
+                    | Token::KeywordRequires
+                    | Token::KeywordEnsures
                     | Token::KeywordIf
                     | Token::KeywordElif
                     | Token::KeywordElse
@@ -235,6 +238,28 @@ impl<'a> ParseCursor<'a> {
                 self.consume_statement_end()?;
                 ASTNode::ExpressionStatement(Box::new(expr))
             }
+            Some(Token::Identifier(_)) if self.peek_token(1) == Some(&Token::BracketOpen) => {
+                let expr = self.parse_expression()?;
+                if let Some(assign_op) = self.consume_reassignment_op() {
+                    let Expression::Index { target, index } = expr.node else {
+                        return Err(CompileError::parse(
+                            "Invalid assignment target.",
+                            expr.span,
+                        ));
+                    };
+                    let value = self.parse_expression()?;
+                    self.consume_statement_end()?;
+                    ASTNode::IndexReassignment {
+                        target: *target,
+                        index: *index,
+                        op: assign_op,
+                        value,
+                    }
+                } else {
+                    self.consume_statement_end()?;
+                    ASTNode::ExpressionStatement(Box::new(expr))
+                }
+            }
             Some(Token::Identifier(_)) => {
                 let stmt = self.parse_assignment()?;
                 self.consume_statement_end()?;
@@ -316,38 +341,44 @@ impl<'a> ParseCursor<'a> {
 
         self.expect(&Token::KeywordIn, "Expected 'in' after loop variable.")?;
 
-        let range_span = self.current_span();
-        let Some(Token::Identifier(iter_name)) = self.current_token() else {
-            return Err(self.error("Expected 'rangef(...)' after 'in'."));
-        };
-        if iter_name != "rangef" {
-            return Err(CompileError::parse(
-                format!("Expected 'rangef(...)' after 'in', got '{}'.", iter_name),
-                range_span,
-            ));
+        let is_rangef = matches!(self.current_token(), Some(Token::Identifier(id)) if id == "rangef")
+            && self.peek_token(1) == Some(&Token::ParenOpen);
+
+        if is_rangef {
+            let range_span = self.current_span();
+            self.consume(); // 'rangef'
+            self.expect(&Token::ParenOpen, "Expected '(' after 'rangef'.")?;
+            let args = self.parse_argument_list()?;
+            self.expect(&Token::ParenClose, "Expected ')' after rangef arguments.")?;
+
+            if args.is_empty() || args.len() > 3 {
+                return Err(CompileError::parse(
+                    format!("rangef() expected 1 to 3 arguments, got {}.", args.len()),
+                    range_span,
+                ));
+            }
+
+            self.loop_depth += 1;
+            let body_res = self.parse_block();
+            self.loop_depth -= 1;
+
+            Ok(ASTNode::ForRange {
+                var_name,
+                args,
+                body: body_res?,
+            })
+        } else {
+            let iterable = self.parse_expression()?;
+            self.loop_depth += 1;
+            let body_res = self.parse_block();
+            self.loop_depth -= 1;
+
+            Ok(ASTNode::ForEach {
+                var_name,
+                iterable,
+                body: body_res?,
+            })
         }
-        self.consume();
-
-        self.expect(&Token::ParenOpen, "Expected '(' after 'rangef'.")?;
-        let args = self.parse_argument_list()?;
-        self.expect(&Token::ParenClose, "Expected ')' after rangef arguments.")?;
-
-        if args.is_empty() || args.len() > 3 {
-            return Err(CompileError::parse(
-                format!("rangef() expected 1 to 3 arguments, got {}.", args.len()),
-                range_span,
-            ));
-        }
-
-        self.loop_depth += 1;
-        let body_res = self.parse_block();
-        self.loop_depth -= 1;
-
-        Ok(ASTNode::ForRange {
-            var_name,
-            args,
-            body: body_res?,
-        })
     }
 
     fn parse_function_def(&mut self) -> Result<ASTNode, CompileError> {
@@ -373,11 +404,7 @@ impl<'a> ParseCursor<'a> {
                     &format!("Expected ':' after parameter '{}'.", p_name),
                 )?;
 
-                let Some(Token::Type(p_type)) = self.current_token() else {
-                    return Err(self.error("Expected parameter type after ':'."));
-                };
-                let param_type = p_type.clone();
-                self.consume();
+                let param_type = self.parse_type_annotation("Expected parameter type after ':'.")?;
 
                 params.push(Parameter {
                     name: p_name,
@@ -395,12 +422,7 @@ impl<'a> ParseCursor<'a> {
 
         let return_type = if self.current_token() == Some(&Token::Arrow) {
             self.consume();
-            let Some(Token::Type(ret_type)) = self.current_token() else {
-                return Err(self.error("Expected return type after '->'."));
-            };
-            let rt = ret_type.clone();
-            self.consume();
-            Some(rt)
+            Some(self.parse_type_annotation("Expected return type after '->'.")?)
         } else {
             None
         };
@@ -537,11 +559,7 @@ impl<'a> ParseCursor<'a> {
             ),
         )?;
 
-        let Some(Token::Type(var_type)) = self.current_token() else {
-            return Err(self.error("Expected a type after ':'."));
-        };
-        let variable_type = var_type.clone();
-        self.consume();
+        let variable_type = self.parse_type_annotation("Expected a type after ':'.")?;
 
         self.expect(
             &Token::Assign,
@@ -558,6 +576,24 @@ impl<'a> ParseCursor<'a> {
             var_type: variable_type,
             value,
         })
+    }
+
+    fn parse_type_annotation(&mut self, missing_msg: &str) -> Result<String, CompileError> {
+        match self.current_token() {
+            Some(Token::Type(t)) => {
+                let ty = t.clone();
+                self.consume();
+                Ok(ty)
+            }
+            Some(Token::Identifier(id)) if id == "list" => {
+                self.consume();
+                self.expect(&Token::BracketOpen, "Expected '[' after 'list' type.")?;
+                let inner = self.parse_type_annotation("Expected element type inside 'list[...]'.")?;
+                self.expect(&Token::BracketClose, "Expected ']' after list element type.")?;
+                Ok(format!("list[{}]", inner))
+            }
+            _ => Err(self.error(missing_msg)),
+        }
     }
 
     fn consume_reassignment_op(&mut self) -> Option<Option<BinaryOp>> {
@@ -777,7 +813,7 @@ impl<'a> ParseCursor<'a> {
     }
 
     fn parse_power(&mut self) -> Result<Spanned<Expression>, CompileError> {
-        let base = self.parse_primary()?;
+        let base = self.parse_postfix()?;
         let span = base.span;
 
         if self.current_token() == Some(&Token::DoubleStar) {
@@ -794,6 +830,26 @@ impl<'a> ParseCursor<'a> {
         }
 
         Ok(base)
+    }
+
+    fn parse_postfix(&mut self) -> Result<Spanned<Expression>, CompileError> {
+        let mut expr = self.parse_primary()?;
+
+        while self.current_token() == Some(&Token::BracketOpen) {
+            let span = expr.span;
+            self.consume(); // '['
+            let index = self.parse_expression()?;
+            self.expect(&Token::BracketClose, "Expected ']' after index.")?;
+            expr = Spanned::new(
+                Expression::Index {
+                    target: Box::new(expr),
+                    index: Box::new(index),
+                },
+                span,
+            );
+        }
+
+        Ok(expr)
     }
 
     fn parse_primary(&mut self) -> Result<Spanned<Expression>, CompileError> {
@@ -840,6 +896,20 @@ impl<'a> ParseCursor<'a> {
                 let expr = self.parse_expression()?;
                 self.expect(&Token::ParenClose, "Expected ')' after expression.")?;
                 Ok(expr)
+            }
+            Some(Token::BracketOpen) => {
+                self.consume(); // '['
+                let mut elements = Vec::new();
+                while self.current_token() != Some(&Token::BracketClose) {
+                    elements.push(self.parse_expression()?);
+                    if self.current_token() == Some(&Token::Comma) {
+                        self.consume();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(&Token::BracketClose, "Expected ']' after list elements.")?;
+                Ok(Spanned::new(Expression::ListLiteral(elements), span))
             }
             Some(Token::Identifier(name)) => {
                 let ident = name.clone();
@@ -893,8 +963,9 @@ impl<'a> ParseCursor<'a> {
             | BuiltinFn::Floatf
             | BuiltinFn::Strf
             | BuiltinFn::Boolf => count <= 1,
-            BuiltinFn::Typef | BuiltinFn::Absf => count == 1,
+            BuiltinFn::Typef | BuiltinFn::Absf | BuiltinFn::Lenf => count == 1,
             BuiltinFn::Powf => count == 2 || count == 3,
+            BuiltinFn::Appendf => count == 2,
             BuiltinFn::Minf | BuiltinFn::Maxf => count >= 1,
         };
 
@@ -908,8 +979,9 @@ impl<'a> ParseCursor<'a> {
             | BuiltinFn::Floatf
             | BuiltinFn::Strf
             | BuiltinFn::Boolf => "0 or 1",
-            BuiltinFn::Typef | BuiltinFn::Absf => "1",
+            BuiltinFn::Typef | BuiltinFn::Absf | BuiltinFn::Lenf => "1",
             BuiltinFn::Powf => "2 or 3",
+            BuiltinFn::Appendf => "2",
             BuiltinFn::Minf | BuiltinFn::Maxf => "at least 1",
         };
 

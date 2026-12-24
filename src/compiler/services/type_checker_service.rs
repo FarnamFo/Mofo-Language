@@ -8,24 +8,24 @@ use crate::compiler::domain::entities::token::Span;
 use crate::compiler::domain::exceptions::compile_error::CompileError;
 use crate::shared::enums::DataType;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum ExprType {
     Exact(DataType),
     Dynamic,
 }
 
 impl ExprType {
-    fn matches_expected(self, expected: DataType) -> bool {
+    fn matches_expected(&self, expected: &DataType) -> bool {
         match self {
             Self::Exact(actual) => actual == expected,
             Self::Dynamic => true,
         }
     }
 
-    fn label(self) -> &'static str {
+    fn label(&self) -> String {
         match self {
-            Self::Exact(dt) => dt.as_str(),
-            Self::Dynamic => "dynamic",
+            Self::Exact(dt) => dt.to_string(),
+            Self::Dynamic => "dynamic".to_string(),
         }
     }
 }
@@ -99,9 +99,9 @@ impl TypeEnv {
         }
 
         let parsed_return = match return_type {
-            Some(rt) => Some(
-                DataType::from_str(rt).map_err(|msg| CompileError::type_error(msg, span))?,
-            ),
+            Some(rt) => {
+                Some(DataType::from_str(rt).map_err(|msg| CompileError::type_error(msg, span))?)
+            }
             None => None,
         };
 
@@ -114,8 +114,8 @@ impl TypeEnv {
     fn lookup_var(&self, name: &str) -> Option<DataType> {
         self.locals
             .as_ref()
-            .and_then(|locs| locs.get(name).copied())
-            .or_else(|| self.globals.get(name).copied())
+            .and_then(|locs| locs.get(name).cloned())
+            .or_else(|| self.globals.get(name).cloned())
     }
 
     fn declare_var(&mut self, name: String, dt: DataType) {
@@ -148,12 +148,12 @@ impl TypeEnv {
     fn check_statement(&mut self, stmt: &Spanned<ASTNode>) -> Result<(), CompileError> {
         match &stmt.node {
             ASTNode::PrintStatement(expr) => {
-                self.require_value(expr)?;
+                self.require_value(expr, None)?;
                 Ok(())
             }
             ASTNode::Assert { condition, message } => {
-                let cond_type = self.require_value(condition)?;
-                if !cond_type.matches_expected(DataType::Bool) {
+                let cond_type = self.require_value(condition, Some(&DataType::Bool))?;
+                if !cond_type.matches_expected(&DataType::Bool) {
                     return Err(CompileError::type_error(
                         format!(
                             "assertf() condition must be 'bool', got '{}'.",
@@ -163,12 +163,12 @@ impl TypeEnv {
                     ));
                 }
                 if let Some(msg_expr) = message {
-                    self.require_value(msg_expr)?;
+                    self.require_value(msg_expr, None)?;
                 }
                 Ok(())
             }
             ASTNode::ExpressionStatement(expr) => {
-                self.check_expr(expr)?;
+                self.check_expr(expr, None)?;
                 Ok(())
             }
             ASTNode::Assignment {
@@ -178,8 +178,8 @@ impl TypeEnv {
             } => {
                 let expected = DataType::from_str(var_type)
                     .map_err(|msg| CompileError::type_error(msg, stmt.span))?;
-                let actual = self.require_value(value)?;
-                if !actual.matches_expected(expected) {
+                let actual = self.require_value(value, Some(&expected))?;
+                if !actual.matches_expected(&expected) {
                     return Err(CompileError::type_error(
                         format!(
                             "Type mismatch for variable '{}': expected '{}', got '{}'.",
@@ -198,15 +198,20 @@ impl TypeEnv {
                     CompileError::type_error(format!("Undefined variable '{}'.", name), stmt.span)
                 })?;
 
-                let rhs = self.require_value(value)?;
+                let expected_rhs = if op.is_none() { Some(&existing) } else { None };
+                let rhs = self.require_value(value, expected_rhs)?;
                 let resulting = match op {
                     None => rhs,
-                    Some(bin_op) => {
-                        check_binary_types(*bin_op, ExprType::Exact(existing), rhs, value, stmt.span)?
-                    }
+                    Some(bin_op) => check_binary_types(
+                        *bin_op,
+                        ExprType::Exact(existing.clone()),
+                        rhs,
+                        value,
+                        stmt.span,
+                    )?,
                 };
 
-                if !resulting.matches_expected(existing) {
+                if !resulting.matches_expected(&existing) {
                     return Err(CompileError::type_error(
                         format!(
                             "Type mismatch for variable '{}': expected '{}', got '{}'.",
@@ -219,12 +224,67 @@ impl TypeEnv {
                 }
                 Ok(())
             }
+            ASTNode::IndexReassignment {
+                target,
+                index,
+                op,
+                value,
+            } => {
+                let target_type = self.require_value(target, None)?;
+                let elem_type = match target_type {
+                    ExprType::Exact(DataType::List(inner)) => *inner,
+                    ExprType::Exact(other) => {
+                        return Err(CompileError::type_error(
+                            format!("'{}' object does not support item assignment.", other),
+                            target.span.or(stmt.span),
+                        ));
+                    }
+                    ExprType::Dynamic => {
+                        self.require_value(index, Some(&DataType::Int))?;
+                        self.require_value(value, None)?;
+                        return Ok(());
+                    }
+                };
+
+                let idx_type = self.require_value(index, Some(&DataType::Int))?;
+                if !idx_type.matches_expected(&DataType::Int) {
+                    return Err(CompileError::type_error(
+                        format!("List index must be 'int', got '{}'.", idx_type.label()),
+                        index.span.or(stmt.span),
+                    ));
+                }
+
+                let expected_rhs = if op.is_none() { Some(&elem_type) } else { None };
+                let rhs = self.require_value(value, expected_rhs)?;
+                let resulting = match op {
+                    None => rhs,
+                    Some(bin_op) => check_binary_types(
+                        *bin_op,
+                        ExprType::Exact(elem_type.clone()),
+                        rhs,
+                        value,
+                        stmt.span,
+                    )?,
+                };
+
+                if !resulting.matches_expected(&elem_type) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Type mismatch in list element assignment: expected '{}', got '{}'.",
+                            elem_type,
+                            resulting.label()
+                        ),
+                        value.span.or(stmt.span),
+                    ));
+                }
+                Ok(())
+            }
             ASTNode::If {
                 branches,
                 else_body,
             } => {
                 for (cond, body) in branches {
-                    self.require_value(cond)?;
+                    self.require_value(cond, None)?;
                     let snap = self.snapshot_scope();
                     let res = self.check_block(body);
                     self.restore_scope(snap);
@@ -239,7 +299,7 @@ impl TypeEnv {
                 Ok(())
             }
             ASTNode::While { condition, body } => {
-                self.require_value(condition)?;
+                self.require_value(condition, None)?;
                 let snap = self.snapshot_scope();
                 let res = self.check_block(body);
                 self.restore_scope(snap);
@@ -251,8 +311,8 @@ impl TypeEnv {
                 body,
             } => {
                 for arg in args {
-                    let arg_type = self.require_value(arg)?;
-                    if !arg_type.matches_expected(DataType::Int) {
+                    let arg_type = self.require_value(arg, Some(&DataType::Int))?;
+                    if !arg_type.matches_expected(&DataType::Int) {
                         return Err(CompileError::type_error(
                             format!(
                                 "Invalid argument type for rangef(): expected 'int', got '{}'.",
@@ -263,23 +323,25 @@ impl TypeEnv {
                     }
                 }
 
-                if let Some(existing) = self.lookup_var(var_name) {
-                    if existing != DataType::Int {
+                self.check_loop_with_var(var_name, DataType::Int, body, stmt.span)
+            }
+            ASTNode::ForEach {
+                var_name,
+                iterable,
+                body,
+            } => {
+                let iter_type = self.require_value(iterable, None)?;
+                let elem_type = match iter_type {
+                    ExprType::Exact(DataType::List(inner)) => *inner,
+                    ExprType::Exact(DataType::Str) => DataType::Str,
+                    other => {
                         return Err(CompileError::type_error(
-                            format!(
-                                "Type mismatch for variable '{}': expected '{}', got 'int'.",
-                                var_name, existing
-                            ),
-                            stmt.span,
+                            format!("Cannot iterate over type '{}'.", other.label()),
+                            iterable.span.or(stmt.span),
                         ));
                     }
-                }
-
-                let snap = self.snapshot_scope();
-                self.declare_var(var_name.clone(), DataType::Int);
-                let res = self.check_block(body);
-                self.restore_scope(snap);
-                res
+                };
+                self.check_loop_with_var(var_name, elem_type, body, stmt.span)
             }
             ASTNode::FunctionDef {
                 name,
@@ -293,18 +355,18 @@ impl TypeEnv {
 
                 let prev_locals = self.locals.take();
                 let prev_fn_name = self.current_fn_name.replace(name.clone());
-                let prev_ret = self.current_return_type.replace(sig.return_type);
+                let prev_ret = self.current_return_type.replace(sig.return_type.clone());
 
                 let mut fn_locals = HashMap::new();
                 for (p_name, p_type) in &sig.params {
-                    fn_locals.insert(p_name.clone(), *p_type);
+                    fn_locals.insert(p_name.clone(), p_type.clone());
                 }
                 self.locals = Some(fn_locals);
 
                 let contract_res = (|| -> Result<(), CompileError> {
                     for req in &contracts.requires {
-                        let t = self.require_value(req)?;
-                        if !t.matches_expected(DataType::Bool) {
+                        let t = self.require_value(req, Some(&DataType::Bool))?;
+                        if !t.matches_expected(&DataType::Bool) {
                             return Err(CompileError::type_error(
                                 format!(
                                     "requires condition must be 'bool', got '{}'.",
@@ -315,14 +377,15 @@ impl TypeEnv {
                         }
                     }
 
-                    if let Some(ret_dt) = sig.return_type {
+                    if let Some(ret_dt) = &sig.return_type {
                         if let Some(locs) = &mut self.locals {
-                            locs.entry("result".to_string()).or_insert(ret_dt);
+                            locs.entry("result".to_string())
+                                .or_insert_with(|| ret_dt.clone());
                         }
                     }
                     for ens in &contracts.ensures {
-                        let t = self.require_value(ens)?;
-                        if !t.matches_expected(DataType::Bool) {
+                        let t = self.require_value(ens, Some(&DataType::Bool))?;
+                        if !t.matches_expected(&DataType::Bool) {
                             return Err(CompileError::type_error(
                                 format!(
                                     "ensures condition must be 'bool', got '{}'.",
@@ -372,10 +435,11 @@ impl TypeEnv {
                     .current_fn_name
                     .clone()
                     .unwrap_or_else(|| "<function>".to_string());
-                match (self.current_return_type, expr) {
+                let ret_sig = self.current_return_type.clone();
+                match (ret_sig, expr) {
                     (Some(Some(expected)), Some(val_expr)) => {
-                        let actual = self.require_value(val_expr)?;
-                        if !actual.matches_expected(expected) {
+                        let actual = self.require_value(val_expr, Some(&expected))?;
+                        if !actual.matches_expected(&expected) {
                             return Err(CompileError::type_error(
                                 format!(
                                     "Return type mismatch in {}(): expected '{}', got '{}'.",
@@ -396,7 +460,7 @@ impl TypeEnv {
                         stmt.span,
                     )),
                     (Some(None), Some(val_expr)) => {
-                        self.require_value(val_expr)?;
+                        self.require_value(val_expr, None)?;
                         Err(CompileError::type_error(
                             format!(
                                 "{}() does not declare a return type and cannot return a value.",
@@ -416,12 +480,43 @@ impl TypeEnv {
         }
     }
 
-    fn require_value(&mut self, expr: &Spanned<Expression>) -> Result<ExprType, CompileError> {
-        match self.check_expr(expr)? {
+    fn check_loop_with_var(
+        &mut self,
+        var_name: &str,
+        elem_type: DataType,
+        body: &[Spanned<ASTNode>],
+        span: Option<Span>,
+    ) -> Result<(), CompileError> {
+        if let Some(existing) = self.lookup_var(var_name) {
+            if existing != elem_type {
+                return Err(CompileError::type_error(
+                    format!(
+                        "Type mismatch for variable '{}': expected '{}', got '{}'.",
+                        var_name, existing, elem_type
+                    ),
+                    span,
+                ));
+            }
+        }
+
+        let snap = self.snapshot_scope();
+        self.declare_var(var_name.to_string(), elem_type);
+        let res = self.check_block(body);
+        self.restore_scope(snap);
+        res
+    }
+
+    fn require_value(
+        &mut self,
+        expr: &Spanned<Expression>,
+        expected: Option<&DataType>,
+    ) -> Result<ExprType, CompileError> {
+        match self.check_expr(expr, expected)? {
             Some(t) => Ok(t),
             None => {
                 let fn_name = match &expr.node {
                     Expression::FunctionCall { name, .. } => name.as_str(),
+                    Expression::BuiltinCall { func, .. } => func.as_str(),
                     _ => "expression",
                 };
                 Err(CompileError::type_error(
@@ -432,7 +527,11 @@ impl TypeEnv {
         }
     }
 
-    fn check_expr(&mut self, expr: &Spanned<Expression>) -> Result<Option<ExprType>, CompileError> {
+    fn check_expr(
+        &mut self,
+        expr: &Spanned<Expression>,
+        expected: Option<&DataType>,
+    ) -> Result<Option<ExprType>, CompileError> {
         match &expr.node {
             Expression::Variable(name) => {
                 let dt = self.lookup_var(name).ok_or_else(|| {
@@ -444,8 +543,28 @@ impl TypeEnv {
             Expression::IntLiteral(_) => Ok(Some(ExprType::Exact(DataType::Int))),
             Expression::FloatLiteral(_) => Ok(Some(ExprType::Exact(DataType::Float))),
             Expression::BoolLiteral(_) => Ok(Some(ExprType::Exact(DataType::Bool))),
+            Expression::ListLiteral(items) => self.check_list_literal(items, expected, expr.span),
+            Expression::Index { target, index } => {
+                let target_type = self.require_value(target, None)?;
+                let idx_type = self.require_value(index, Some(&DataType::Int))?;
+                if !idx_type.matches_expected(&DataType::Int) {
+                    return Err(CompileError::type_error(
+                        format!("Index must be 'int', got '{}'.", idx_type.label()),
+                        index.span.or(expr.span),
+                    ));
+                }
+                match target_type {
+                    ExprType::Exact(DataType::List(inner)) => Ok(Some(ExprType::Exact(*inner))),
+                    ExprType::Exact(DataType::Str) => Ok(Some(ExprType::Exact(DataType::Str))),
+                    ExprType::Dynamic => Ok(Some(ExprType::Dynamic)),
+                    other => Err(CompileError::type_error(
+                        format!("'{}' object is not subscriptable.", other.label()),
+                        target.span.or(expr.span),
+                    )),
+                }
+            }
             Expression::Unary { op, operand } => {
-                let inner = self.require_value(operand)?;
+                let inner = self.require_value(operand, None)?;
                 match op {
                     UnaryOp::Not => Ok(Some(ExprType::Exact(DataType::Bool))),
                     UnaryOp::Plus | UnaryOp::Minus => {
@@ -469,15 +588,15 @@ impl TypeEnv {
                 }
             }
             Expression::Binary { op, left, right } => {
-                let lhs = self.require_value(left)?;
-                let rhs = self.require_value(right)?;
+                let lhs = self.require_value(left, None)?;
+                let rhs = self.require_value(right, None)?;
                 check_binary_types(*op, lhs, rhs, right, expr.span).map(Some)
             }
             Expression::Comparison { left, comparisons } => {
-                let mut current = self.require_value(left)?;
+                let mut current = self.require_value(left, None)?;
                 for (op, rhs_expr) in comparisons {
-                    let next = self.require_value(rhs_expr)?;
-                    check_compare_types(*op, current, next, rhs_expr.span.or(expr.span))?;
+                    let next = self.require_value(rhs_expr, None)?;
+                    check_compare_types(*op, &current, &next, rhs_expr.span.or(expr.span))?;
                     current = next;
                 }
                 Ok(Some(ExprType::Exact(DataType::Bool)))
@@ -503,8 +622,8 @@ impl TypeEnv {
                 for (arg_expr, (param_name, expected_type)) in
                     args.iter().zip(sig.params.iter())
                 {
-                    let actual = self.require_value(arg_expr)?;
-                    if !actual.matches_expected(*expected_type) {
+                    let actual = self.require_value(arg_expr, Some(expected_type))?;
+                    if !actual.matches_expected(expected_type) {
                         return Err(CompileError::type_error(
                             format!(
                                 "Type mismatch for variable '{}': expected '{}', got '{}'.",
@@ -522,21 +641,126 @@ impl TypeEnv {
         }
     }
 
+    fn check_list_literal(
+        &mut self,
+        items: &[Spanned<Expression>],
+        expected: Option<&DataType>,
+        span: Option<Span>,
+    ) -> Result<Option<ExprType>, CompileError> {
+        let expected_elem = match expected {
+            Some(DataType::List(inner)) => Some(inner.as_ref()),
+            _ => None,
+        };
+
+        if items.is_empty() {
+            let Some(elem) = expected_elem else {
+                return Err(CompileError::type_error(
+                    "Cannot infer element type of empty list literal '[]'; declare it with 'list[T]'.",
+                    span,
+                ));
+            };
+            return Ok(Some(ExprType::Exact(DataType::List(Box::new(elem.clone())))));
+        }
+
+        let first_type = self.require_value(&items[0], expected_elem)?;
+        let elem_type = match (expected_elem, first_type) {
+            (Some(exp), actual) => {
+                if !actual.matches_expected(exp) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "List element type mismatch: expected '{}', got '{}'.",
+                            exp,
+                            actual.label()
+                        ),
+                        items[0].span.or(span),
+                    ));
+                }
+                exp.clone()
+            }
+            (None, ExprType::Exact(dt)) => dt,
+            (None, ExprType::Dynamic) => {
+                return Err(CompileError::type_error(
+                    "Cannot infer list element type from dynamic expression.",
+                    items[0].span.or(span),
+                ));
+            }
+        };
+
+        for item in &items[1..] {
+            let actual = self.require_value(item, Some(&elem_type))?;
+            if !actual.matches_expected(&elem_type) {
+                return Err(CompileError::type_error(
+                    format!(
+                        "List element type mismatch: expected '{}', got '{}'.",
+                        elem_type,
+                        actual.label()
+                    ),
+                    item.span.or(span),
+                ));
+            }
+        }
+
+        Ok(Some(ExprType::Exact(DataType::List(Box::new(elem_type)))))
+    }
+
     fn check_builtin(
         &mut self,
         func: BuiltinFn,
         args: &[Spanned<Expression>],
         span: Option<Span>,
     ) -> Result<Option<ExprType>, CompileError> {
+        if func == BuiltinFn::Appendf {
+            let target_type = self.require_value(&args[0], None)?;
+            let elem_type = match target_type {
+                ExprType::Exact(DataType::List(inner)) => *inner,
+                other => {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for appendf(): expected 'list[T]', got '{}'.",
+                            other.label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+            };
+            let val_type = self.require_value(&args[1], Some(&elem_type))?;
+            if !val_type.matches_expected(&elem_type) {
+                return Err(CompileError::type_error(
+                    format!(
+                        "Invalid argument type for appendf(): expected '{}', got '{}'.",
+                        elem_type,
+                        val_type.label()
+                    ),
+                    args[1].span.or(span),
+                ));
+            }
+            return Ok(None);
+        }
+
         let mut arg_types = Vec::with_capacity(args.len());
         for arg in args {
-            arg_types.push(self.require_value(arg)?);
+            arg_types.push(self.require_value(arg, None)?);
         }
 
         let result = match func {
             BuiltinFn::Inputf | BuiltinFn::Strf => ExprType::Exact(DataType::Str),
             BuiltinFn::Typef => ExprType::Exact(DataType::Type),
             BuiltinFn::Boolf => ExprType::Exact(DataType::Bool),
+            BuiltinFn::Lenf => {
+                match &arg_types[0] {
+                    ExprType::Exact(DataType::Str | DataType::List(_)) | ExprType::Dynamic => {}
+                    other => {
+                        return Err(CompileError::type_error(
+                            format!(
+                                "Invalid argument type for lenf(): expected 'str or list', got '{}'.",
+                                other.label()
+                            ),
+                            args[0].span.or(span),
+                        ));
+                    }
+                }
+                ExprType::Exact(DataType::Int)
+            }
             BuiltinFn::Intf => {
                 if let Some(t) = arg_types.first() {
                     if !matches!(
@@ -573,7 +797,7 @@ impl TypeEnv {
                 }
                 ExprType::Exact(DataType::Float)
             }
-            BuiltinFn::Absf => match arg_types[0] {
+            BuiltinFn::Absf => match &arg_types[0] {
                 ExprType::Exact(DataType::Int) => ExprType::Exact(DataType::Int),
                 ExprType::Exact(DataType::Float) => ExprType::Exact(DataType::Float),
                 ExprType::Dynamic => ExprType::Dynamic,
@@ -590,7 +814,7 @@ impl TypeEnv {
             BuiltinFn::Powf => {
                 if args.len() == 3 {
                     for (idx, t) in arg_types.iter().enumerate() {
-                        if !t.matches_expected(DataType::Int) {
+                        if !t.matches_expected(&DataType::Int) {
                             return Err(CompileError::type_error(
                                 format!(
                                     "Invalid argument type for powf(): expected 'int', got '{}'.",
@@ -604,8 +828,8 @@ impl TypeEnv {
                 } else {
                     check_binary_types(
                         BinaryOp::Pow,
-                        arg_types[0],
-                        arg_types[1],
+                        arg_types[0].clone(),
+                        arg_types[1].clone(),
                         &args[1],
                         span,
                     )?
@@ -639,6 +863,7 @@ impl TypeEnv {
                     ExprType::Exact(DataType::Int)
                 }
             }
+            BuiltinFn::Appendf => unreachable!("handled above"),
         };
 
         Ok(Some(result))
@@ -669,7 +894,14 @@ fn check_binary_types(
             if op == BinaryOp::Add && l == DataType::Str && r == DataType::Str {
                 return Ok(ExprType::Exact(DataType::Str));
             }
-            if is_numeric(l) && is_numeric(r) {
+            if op == BinaryOp::Add {
+                if let (DataType::List(a), DataType::List(b)) = (&l, &r) {
+                    if a == b {
+                        return Ok(ExprType::Exact(DataType::List(a.clone())));
+                    }
+                }
+            }
+            if is_numeric(&l) && is_numeric(&r) {
                 if op == BinaryOp::Div {
                     return Ok(ExprType::Exact(DataType::Float));
                 }
@@ -700,8 +932,8 @@ fn check_binary_types(
 
 fn check_compare_types(
     op: CompareOp,
-    lhs: ExprType,
-    rhs: ExprType,
+    lhs: &ExprType,
+    rhs: &ExprType,
     span: Option<Span>,
 ) -> Result<(), CompileError> {
     if matches!(op, CompareOp::Eq | CompareOp::Ne) {
@@ -712,8 +944,8 @@ fn check_compare_types(
         (ExprType::Dynamic, _) | (_, ExprType::Dynamic) => Ok(()),
         (ExprType::Exact(l), ExprType::Exact(r)) => {
             if (is_numeric(l) && is_numeric(r))
-                || (l == DataType::Str && r == DataType::Str)
-                || (l == DataType::Bool && r == DataType::Bool)
+                || (*l == DataType::Str && *r == DataType::Str)
+                || (*l == DataType::Bool && *r == DataType::Bool)
             {
                 Ok(())
             } else {
@@ -731,7 +963,7 @@ fn check_compare_types(
     }
 }
 
-fn is_numeric(dt: DataType) -> bool {
+fn is_numeric(dt: &DataType) -> bool {
     matches!(dt, DataType::Int | DataType::Float)
 }
 

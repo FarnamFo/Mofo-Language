@@ -4,14 +4,17 @@
   },
   "autoClosingPairs": [
     { "open": "(", "close": ")" },
+    { "open": "[", "close": "]" },
     { "open": "\"", "close": "\"", "notIn": ["string"] }
   ],
   "surroundingPairs": [
     ["(", ")"],
+    ["[", "]"],
     ["\"", "\""]
   ],
   "brackets": [
-    ["(", ")"]
+    ["(", ")"],
+    ["[", "]"]
   ],
   "indentationRules": {
     "increaseIndentPattern": "^\\s*(if|elif|else|while|for|def)\\b.*:\\s*(#.*)?$"

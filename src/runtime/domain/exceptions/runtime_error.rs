@@ -45,6 +45,7 @@ pub enum RuntimeError {
         clause_index: usize,
     },
     AssertionError(String),
+    IndexError(String),
     RecursionLimitExceeded,
     InvalidOperatorTypes {
         op: &'static str,
@@ -129,6 +130,7 @@ impl fmt::Display for RuntimeError {
                 clause_index + 1
             ),
             Self::AssertionError(msg) => write!(f, "AssertionError: {}", msg),
+            Self::IndexError(msg) => write!(f, "IndexError: {}", msg),
             Self::RecursionLimitExceeded => {
                 write!(f, "RecursionError: maximum recursion depth exceeded")
             }

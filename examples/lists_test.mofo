@@ -1,0 +1,18 @@
+# Typed lists, indexing, contracts, and iteration
+def get_at(items: list[int], idx: int) -> int:
+    requires idx >= 0 and idx < lenf(items)
+    return items[idx]
+
+nums: list[int] = [10, 20, 30]
+appendf(nums, 40)
+nums[0] += 5
+
+printf(nums)
+printf(get_at(nums, 2))
+printf(nums[-1])
+printf(typef(nums))
+
+total: int = 0
+for n in nums:
+    total += n
+printf(total)

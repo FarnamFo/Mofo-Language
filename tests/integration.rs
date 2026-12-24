@@ -1192,3 +1192,129 @@ fn test_contract_static_type_and_parse_errors() {
         .to_string()
         .contains("Function body cannot be empty"));
 }
+
+#[test]
+fn test_typed_lists_indexing_iteration_and_builtins() {
+    let source = "\
+empty: list[int] = []
+printf(boolf(empty))
+nums: list[int] = [10, 20, 30]
+words: list[str] = [\"a\", \"b\"]
+nested: list[list[int]] = [[1, 2], [3, 4]]
+
+appendf(empty, 7)
+appendf(nums, 40)
+nums[0] = 5
+nums[1] += 5
+combined: list[int] = nums + [50]
+
+printf(empty)
+printf(typef(empty))
+printf(nums)
+printf(nums[-1])
+printf(words)
+printf(nested[1][0])
+printf(combined)
+printf(lenf(nums))
+printf(lenf(\"hello\"))
+printf(\"hello\"[-1])
+printf(boolf(nums))
+printf([1, 2] == [1, 2])
+
+total: int = 0
+for x in nums:
+    total += x
+printf(total)
+
+for ch in \"hi\":
+    printf(ch)";
+
+    let output = run_source_captured(source).expect("list operations should succeed");
+    assert_eq!(
+        output,
+        vec![
+            "False",
+            "[7]",
+            "<class 'list[int]'>",
+            "[5, 25, 30, 40]",
+            "40",
+            "['a', 'b']",
+            "3",
+            "[5, 25, 30, 40, 50]",
+            "4",
+            "5",
+            "o",
+            "True",
+            "True",
+            "100",
+            "h",
+            "i",
+        ]
+    );
+}
+
+#[test]
+fn test_list_shared_reference_mutation_and_contracts() {
+    let source = "\
+def push_doubled(items: list[int], val: int):
+    requires val > 0
+    ensures lenf(items) > 0
+    appendf(items, val * 2)
+
+def safe_get(items: list[int], idx: int) -> int:
+    requires idx >= 0 and idx < lenf(items)
+    return items[idx]
+
+xs: list[int] = []
+push_doubled(xs, 6)
+push_doubled(xs, 9)
+printf(safe_get(xs, 1))
+printf(xs)";
+
+    let output = run_source_captured(source).expect("list contracts and ref mutation should pass");
+    assert_eq!(output, vec!["18", "[12, 18]"]);
+}
+
+#[test]
+fn test_list_static_and_runtime_errors() {
+    let heterogeneous = run_source_captured("xs: list[int] = [1, \"two\"]")
+        .expect_err("heterogeneous list must fail typecheck");
+    assert!(heterogeneous
+        .to_string()
+        .contains("List element type mismatch: expected 'int', got 'str'."));
+
+    let empty_untyped = run_source_captured("printf([])")
+        .expect_err("unannotated empty list must fail typecheck");
+    assert!(empty_untyped
+        .to_string()
+        .contains("Cannot infer element type of empty list literal '[]'"));
+
+    let bad_append = run_source_captured("xs: list[int] = [1]\nappendf(xs, \"two\")")
+        .expect_err("mismatched appendf must fail typecheck");
+    assert!(bad_append
+        .to_string()
+        .contains("Invalid argument type for appendf(): expected 'int', got 'str'."));
+
+    let bad_idx_type = run_source_captured("xs: list[int] = [1]\nprintf(xs[\"0\"])")
+        .expect_err("non-int index must fail typecheck");
+    assert!(bad_idx_type
+        .to_string()
+        .contains("Index must be 'int', got 'str'."));
+
+    let str_assign = run_source_captured("s: str = \"abc\"\ns[0] = \"z\"")
+        .expect_err("str item assignment must fail typecheck");
+    assert!(str_assign
+        .to_string()
+        .contains("'str' object does not support item assignment."));
+
+    let oob = run_source_captured("xs: list[int] = [1, 2]\nprintf(xs[5])")
+        .expect_err("out of bounds index must fail at runtime");
+    assert_eq!(oob.to_string(), "Execution Error: IndexError: list index out of range");
+
+    let oob_str = run_source_captured("printf(\"ab\"[-5])")
+        .expect_err("out of bounds string index must fail at runtime");
+    assert_eq!(
+        oob_str.to_string(),
+        "Execution Error: IndexError: string index out of range"
+    );
+}

@@ -59,6 +59,8 @@ pub enum BuiltinFn {
     Powf,
     Minf,
     Maxf,
+    Lenf,
+    Appendf,
 }
 
 impl BuiltinFn {
@@ -75,6 +77,8 @@ impl BuiltinFn {
             "powf" => Some(Self::Powf),
             "minf" => Some(Self::Minf),
             "maxf" => Some(Self::Maxf),
+            "lenf" => Some(Self::Lenf),
+            "appendf" => Some(Self::Appendf),
             _ => None,
         }
     }
@@ -91,6 +95,8 @@ impl BuiltinFn {
             Self::Powf => "powf",
             Self::Minf => "minf",
             Self::Maxf => "maxf",
+            Self::Lenf => "lenf",
+            Self::Appendf => "appendf",
         }
     }
 }
@@ -124,6 +130,12 @@ pub enum ASTNode {
         op: Option<BinaryOp>,
         value: Spanned<Expression>,
     },
+    IndexReassignment {
+        target: Spanned<Expression>,
+        index: Spanned<Expression>,
+        op: Option<BinaryOp>,
+        value: Spanned<Expression>,
+    },
     If {
         branches: Vec<(Spanned<Expression>, Vec<Spanned<ASTNode>>)>,
         else_body: Option<Vec<Spanned<ASTNode>>>,
@@ -135,6 +147,11 @@ pub enum ASTNode {
     ForRange {
         var_name: String,
         args: Vec<Spanned<Expression>>,
+        body: Vec<Spanned<ASTNode>>,
+    },
+    ForEach {
+        var_name: String,
+        iterable: Spanned<Expression>,
         body: Vec<Spanned<ASTNode>>,
     },
     FunctionDef {
@@ -162,6 +179,11 @@ pub enum Expression {
     IntLiteral(i64),
     FloatLiteral(f64),
     BoolLiteral(bool),
+    ListLiteral(Vec<Spanned<Expression>>),
+    Index {
+        target: Box<Spanned<Expression>>,
+        index: Box<Spanned<Expression>>,
+    },
     Unary {
         op: UnaryOp,
         operand: Box<Spanned<Expression>>,

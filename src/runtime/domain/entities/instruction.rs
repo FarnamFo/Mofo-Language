@@ -44,6 +44,8 @@ pub enum RuntimeBuiltin {
     Powf,
     Minf,
     Maxf,
+    Lenf,
+    Appendf,
 }
 
 /// Typed parameter in a runtime function definition.
@@ -75,6 +77,12 @@ pub enum Instruction {
         op: Option<RuntimeBinaryOp>,
         value: EvalExpr,
     },
+    IndexReassign {
+        target: EvalExpr,
+        index: EvalExpr,
+        op: Option<RuntimeBinaryOp>,
+        value: EvalExpr,
+    },
     If {
         branches: Vec<(EvalExpr, Vec<Instruction>)>,
         else_body: Option<Vec<Instruction>>,
@@ -86,6 +94,11 @@ pub enum Instruction {
     ForRange {
         var_name: String,
         args: Vec<EvalExpr>,
+        body: Vec<Instruction>,
+    },
+    ForEach {
+        var_name: String,
+        iterable: EvalExpr,
         body: Vec<Instruction>,
     },
     FunctionDef {
@@ -113,6 +126,11 @@ pub enum EvalExpr {
     IntLiteral(i64),
     FloatLiteral(f64),
     BoolLiteral(bool),
+    ListLiteral(Vec<EvalExpr>),
+    Index {
+        target: Box<EvalExpr>,
+        index: Box<EvalExpr>,
+    },
     Unary {
         op: RuntimeUnaryOp,
         operand: Box<EvalExpr>,

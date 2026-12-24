@@ -50,6 +50,8 @@ pub enum Token {
     Arrow,
     ParenOpen,
     ParenClose,
+    BracketOpen,
+    BracketClose,
     Assign,
     PlusAssign,
     MinusAssign,

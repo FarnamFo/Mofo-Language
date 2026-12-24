@@ -6,7 +6,7 @@ use crate::runtime::domain::entities::instruction::{
     EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeContracts,
     RuntimeParam, RuntimeUnaryOp,
 };
-use crate::runtime::domain::entities::variable::{Value, VariableRecord};
+use crate::runtime::domain::entities::variable::{ListData, Value, VariableRecord};
 use crate::runtime::domain::enums::ExecutionStatus;
 use crate::runtime::domain::exceptions::runtime_error::RuntimeError;
 use crate::runtime::helpers::dtos::{ExecuteProgramRequest, ExecutionReport};
@@ -15,7 +15,7 @@ use crate::runtime::ports::output_writer::OutputWriter;
 use crate::runtime::ports::symbol_repository::SymbolRepository;
 use crate::shared::enums::DataType;
 
-const MAX_RECURSION_DEPTH: usize = 128;
+const MAX_RECURSION_DEPTH: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]
 enum StepOutcome {
@@ -89,6 +89,12 @@ impl ExecutionService {
                                 self.output.write_line(&val.to_string())?;
                             }
                         }
+                        EvalExpr::BuiltinCall {
+                            func: RuntimeBuiltin::Appendf,
+                            args,
+                        } => {
+                            self.evaluate_builtin(RuntimeBuiltin::Appendf, args)?;
+                        }
                         other => {
                             let val = self.evaluate(other)?;
                             self.output.write_line(&val.to_string())?;
@@ -153,6 +159,13 @@ impl ExecutionService {
                 self.call_user_function(name, args)?;
                 Ok(StepOutcome::Next)
             }
+            Instruction::Evaluate(EvalExpr::BuiltinCall {
+                func: RuntimeBuiltin::Appendf,
+                args,
+            }) => {
+                self.evaluate_builtin(RuntimeBuiltin::Appendf, args)?;
+                Ok(StepOutcome::Next)
+            }
             Instruction::Evaluate(expr) => {
                 self.evaluate(expr)?;
                 Ok(StepOutcome::Next)
@@ -168,7 +181,8 @@ impl ExecutionService {
                         var_type: var_type.clone(),
                     }
                 })?;
-                let resolved_value = self.evaluate(value)?;
+                let mut resolved_value = self.evaluate(value)?;
+                resolved_value.apply_expected_type(&expected_type);
                 let actual_type = resolved_value.data_type();
 
                 if actual_type != expected_type {
@@ -194,10 +208,11 @@ impl ExecutionService {
                     .ok_or_else(|| RuntimeError::UndefinedVariable(name.clone()))?;
 
                 let rhs = self.evaluate(value)?;
-                let new_value = match op {
+                let mut new_value = match op {
                     None => rhs,
                     Some(bin_op) => evaluate_binary(*bin_op, existing.value, rhs)?,
                 };
+                new_value.apply_expected_type(&existing.data_type);
 
                 if new_value.data_type() != existing.data_type {
                     return Err(RuntimeError::TypeMismatch {
@@ -214,6 +229,44 @@ impl ExecutionService {
                 }) {
                     return Err(RuntimeError::UndefinedVariable(name.clone()));
                 }
+                Ok(StepOutcome::Next)
+            }
+            Instruction::IndexReassign {
+                target,
+                index,
+                op,
+                value,
+            } => {
+                let target_val = self.evaluate(target)?;
+                let Value::List(list) = target_val else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "index assignment",
+                        expected: "list",
+                        actual: target_val.data_type(),
+                    });
+                };
+                let idx_val = self.evaluate(index)?;
+                let idx = expect_int("index", &idx_val)?;
+                let rhs = self.evaluate(value)?;
+
+                let mut guard = list.items.lock().expect("list lock poisoned");
+                let pos = resolve_index(idx, guard.len(), "list")?;
+                let current_elem = guard[pos].clone();
+                let new_elem = match op {
+                    None => rhs,
+                    Some(bin_op) => evaluate_binary(*bin_op, current_elem, rhs)?,
+                };
+
+                if let Some(expected_elem) = &list.elem_type {
+                    if new_elem.data_type() != *expected_elem {
+                        return Err(RuntimeError::TypeMismatch {
+                            name: "list element".to_string(),
+                            expected: expected_elem.clone(),
+                            actual: new_elem.data_type(),
+                        });
+                    }
+                }
+                guard[pos] = new_elem;
                 Ok(StepOutcome::Next)
             }
             Instruction::If {
@@ -245,6 +298,11 @@ impl ExecutionService {
                 args,
                 body,
             } => self.execute_for_range(var_name, args, body),
+            Instruction::ForEach {
+                var_name,
+                iterable,
+                body,
+            } => self.execute_for_each(var_name, iterable, body),
             Instruction::FunctionDef {
                 name,
                 params,
@@ -313,7 +371,7 @@ impl ExecutionService {
             if existing.data_type != DataType::Int {
                 return Err(RuntimeError::TypeMismatch {
                     name: var_name.to_string(),
-                    expected: existing.data_type,
+                    expected: existing.data_type.clone(),
                     actual: DataType::Int,
                 });
             }
@@ -333,6 +391,61 @@ impl ExecutionService {
                 ret @ StepOutcome::Return(_) => return Ok(ret),
             }
             current += step;
+        }
+
+        Ok(StepOutcome::Next)
+    }
+
+    fn execute_for_each(
+        &mut self,
+        var_name: &str,
+        iterable: &EvalExpr,
+        body: &[Instruction],
+    ) -> Result<StepOutcome, RuntimeError> {
+        let iter_val = self.evaluate(iterable)?;
+        let (items, elem_type) = match iter_val {
+            Value::List(list) => {
+                let items = list.items.lock().expect("list lock poisoned").clone();
+                let elem_dt = list
+                    .elem_type
+                    .or_else(|| items.first().map(Value::data_type))
+                    .unwrap_or(DataType::Type);
+                (items, elem_dt)
+            }
+            Value::Str(s) => (
+                s.chars().map(|c| Value::Str(c.to_string())).collect(),
+                DataType::Str,
+            ),
+            other => {
+                return Err(RuntimeError::InvalidArgumentType {
+                    func: "for",
+                    expected: "list or str",
+                    actual: other.data_type(),
+                });
+            }
+        };
+
+        if let Some(existing) = self.symbols.get(var_name) {
+            if existing.data_type != elem_type && !items.is_empty() {
+                return Err(RuntimeError::TypeMismatch {
+                    name: var_name.to_string(),
+                    expected: existing.data_type.clone(),
+                    actual: elem_type,
+                });
+            }
+        }
+
+        for item in items {
+            self.symbols.save(VariableRecord {
+                name: var_name.to_string(),
+                data_type: item.data_type(),
+                value: item,
+            });
+            match self.execute_block(body, true)? {
+                StepOutcome::Break => break,
+                StepOutcome::Continue | StepOutcome::Next => {}
+                ret @ StepOutcome::Return(_) => return Ok(ret),
+            }
         }
 
         Ok(StepOutcome::Next)
@@ -404,15 +517,16 @@ impl ExecutionService {
 
         let mut evaluated_args = Vec::with_capacity(arg_exprs.len());
         for (expr, (param_name, expected_type)) in arg_exprs.iter().zip(func.params.iter()) {
-            let val = self.evaluate(expr)?;
+            let mut val = self.evaluate(expr)?;
+            val.apply_expected_type(expected_type);
             if val.data_type() != *expected_type {
                 return Err(RuntimeError::TypeMismatch {
                     name: param_name.clone(),
-                    expected: *expected_type,
+                    expected: expected_type.clone(),
                     actual: val.data_type(),
                 });
             }
-            evaluated_args.push((param_name.clone(), *expected_type, val));
+            evaluated_args.push((param_name.clone(), expected_type.clone(), val));
         }
 
         self.call_depth += 1;
@@ -437,8 +551,9 @@ impl ExecutionService {
             }
 
             let step = self.execute_block(&func.body, false)?;
-            let ret_val = match (func.return_type, step) {
-                (Some(expected), StepOutcome::Return(Some(val))) => {
+            let ret_val = match (func.return_type.clone(), step) {
+                (Some(expected), StepOutcome::Return(Some(mut val))) => {
+                    val.apply_expected_type(&expected);
                     if val.data_type() != expected {
                         return Err(RuntimeError::ReturnTypeMismatch {
                             name: name.to_string(),
@@ -496,6 +611,37 @@ impl ExecutionService {
             EvalExpr::IntLiteral(value) => Ok(Value::Int(*value)),
             EvalExpr::FloatLiteral(value) => Ok(Value::Float(*value)),
             EvalExpr::BoolLiteral(value) => Ok(Value::Bool(*value)),
+            EvalExpr::ListLiteral(exprs) => {
+                let mut items = Vec::with_capacity(exprs.len());
+                for item_expr in exprs {
+                    items.push(self.evaluate(item_expr)?);
+                }
+                let elem_type = items.first().map(Value::data_type);
+                Ok(Value::List(ListData::new(elem_type, items)))
+            }
+            EvalExpr::Index { target, index } => {
+                let target_val = self.evaluate(target)?;
+                let idx_val = self.evaluate(index)?;
+                let idx = expect_int("index", &idx_val)?;
+                match target_val {
+                    Value::List(list) => {
+                        let guard = list.items.lock().expect("list lock poisoned");
+                        let pos = resolve_index(idx, guard.len(), "list")?;
+                        Ok(guard[pos].clone())
+                    }
+                    Value::Str(s) => {
+                        let count = s.chars().count();
+                        let pos = resolve_index(idx, count, "string")?;
+                        let ch = s.chars().nth(pos).expect("bounds checked");
+                        Ok(Value::Str(ch.to_string()))
+                    }
+                    other => Err(RuntimeError::InvalidArgumentType {
+                        func: "index",
+                        expected: "list or str",
+                        actual: other.data_type(),
+                    }),
+                }
+            }
             EvalExpr::Unary {
                 op: RuntimeUnaryOp::Not,
                 operand,
@@ -547,7 +693,11 @@ impl ExecutionService {
                 }
                 Ok(Value::Bool(true))
             }
-            EvalExpr::BuiltinCall { func, args } => self.evaluate_builtin(*func, args),
+            EvalExpr::BuiltinCall { func, args } => self
+                .evaluate_builtin(*func, args)?
+                .ok_or_else(|| RuntimeError::VoidFunctionUsedAsValue {
+                    name: builtin_name(*func).to_string(),
+                }),
             EvalExpr::FunctionCall { name, args } => self
                 .call_user_function(name, args)?
                 .ok_or_else(|| RuntimeError::VoidFunctionUsedAsValue { name: name.clone() }),
@@ -558,74 +708,115 @@ impl ExecutionService {
         &mut self,
         func: RuntimeBuiltin,
         arg_exprs: &[EvalExpr],
-    ) -> Result<Value, RuntimeError> {
+    ) -> Result<Option<Value>, RuntimeError> {
         let mut args = Vec::with_capacity(arg_exprs.len());
         for expr in arg_exprs {
             args.push(self.evaluate(expr)?);
         }
 
-        match func {
+        let result = match func {
             RuntimeBuiltin::Inputf => {
                 if let Some(prompt) = args.first() {
                     self.output.write(&prompt.to_string())?;
                 }
-                Ok(Value::Str(self.input.read_line()?))
+                Value::Str(self.input.read_line()?)
             }
-            RuntimeBuiltin::Typef => Ok(Value::Type(args[0].data_type())),
+            RuntimeBuiltin::Typef => Value::Type(args[0].data_type()),
             RuntimeBuiltin::Intf => match args.first() {
-                None => Ok(Value::Int(0)),
-                Some(Value::Int(n)) => Ok(Value::Int(*n)),
-                Some(Value::Float(f)) => float_to_int(*f).map(Value::Int),
+                None => Value::Int(0),
+                Some(Value::Int(n)) => Value::Int(*n),
+                Some(Value::Float(f)) => Value::Int(float_to_int(*f)?),
                 Some(Value::Str(s)) => s.trim().parse::<i64>().map(Value::Int).map_err(|_| {
                     RuntimeError::ValueError(format!("invalid literal for intf(): '{}'", s))
-                }),
-                Some(other) => Err(RuntimeError::InvalidArgumentType {
-                    func: "intf",
-                    expected: "str, int, or float",
-                    actual: other.data_type(),
-                }),
+                })?,
+                Some(other) => {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "intf",
+                        expected: "str, int, or float",
+                        actual: other.data_type(),
+                    });
+                }
             },
             RuntimeBuiltin::Floatf => match args.first() {
-                None => Ok(Value::Float(0.0)),
-                Some(Value::Float(f)) => Ok(Value::Float(*f)),
-                Some(Value::Int(n)) => Ok(Value::Float(*n as f64)),
+                None => Value::Float(0.0),
+                Some(Value::Float(f)) => Value::Float(*f),
+                Some(Value::Int(n)) => Value::Float(*n as f64),
                 Some(Value::Str(s)) => s.trim().parse::<f64>().map(Value::Float).map_err(|_| {
                     RuntimeError::ValueError(format!("could not convert string to float: '{}'", s))
-                }),
-                Some(other) => Err(RuntimeError::InvalidArgumentType {
-                    func: "floatf",
-                    expected: "str, int, or float",
-                    actual: other.data_type(),
-                }),
+                })?,
+                Some(other) => {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "floatf",
+                        expected: "str, int, or float",
+                        actual: other.data_type(),
+                    });
+                }
             },
-            RuntimeBuiltin::Strf => Ok(Value::Str(
-                args.first().map(ToString::to_string).unwrap_or_default(),
-            )),
-            RuntimeBuiltin::Boolf => Ok(Value::Bool(args.first().is_some_and(Value::is_truthy))),
+            RuntimeBuiltin::Strf => {
+                Value::Str(args.first().map(ToString::to_string).unwrap_or_default())
+            }
+            RuntimeBuiltin::Boolf => Value::Bool(args.first().is_some_and(Value::is_truthy)),
             RuntimeBuiltin::Absf => match &args[0] {
-                Value::Int(n) => n.checked_abs().map(Value::Int).ok_or_else(|| {
+                Value::Int(n) => Value::Int(n.checked_abs().ok_or_else(|| {
                     RuntimeError::ArithmeticOverflow("absf() overflow".to_string())
-                }),
-                Value::Float(f) => Ok(Value::Float(f.abs())),
-                other => Err(RuntimeError::InvalidArgumentType {
-                    func: "absf",
-                    expected: "int or float",
-                    actual: other.data_type(),
-                }),
+                })?),
+                Value::Float(f) => Value::Float(f.abs()),
+                other => {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "absf",
+                        expected: "int or float",
+                        actual: other.data_type(),
+                    });
+                }
             },
             RuntimeBuiltin::Powf => {
                 if let Some(mod_val) = args.get(2) {
                     let base = expect_int("powf", &args[0])?;
                     let exp = expect_int("powf", &args[1])?;
                     let modulus = expect_int("powf", mod_val)?;
-                    mod_pow(base, exp, modulus).map(Value::Int)
+                    Value::Int(mod_pow(base, exp, modulus)?)
                 } else {
-                    evaluate_binary(RuntimeBinaryOp::Pow, args[0].clone(), args[1].clone())
+                    evaluate_binary(RuntimeBinaryOp::Pow, args[0].clone(), args[1].clone())?
                 }
             }
-            RuntimeBuiltin::Minf => select_numeric_extremum("minf", &args, true),
-            RuntimeBuiltin::Maxf => select_numeric_extremum("maxf", &args, false),
-        }
+            RuntimeBuiltin::Minf => select_numeric_extremum("minf", &args, true)?,
+            RuntimeBuiltin::Maxf => select_numeric_extremum("maxf", &args, false)?,
+            RuntimeBuiltin::Lenf => match &args[0] {
+                Value::Str(s) => Value::Int(s.chars().count() as i64),
+                Value::List(list) => Value::Int(list.items.lock().expect("list lock poisoned").len() as i64),
+                other => {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "lenf",
+                        expected: "str or list",
+                        actual: other.data_type(),
+                    });
+                }
+            },
+            RuntimeBuiltin::Appendf => {
+                let Value::List(list) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "appendf",
+                        expected: "list",
+                        actual: args[0].data_type(),
+                    });
+                };
+                let mut val = args[1].clone();
+                if let Some(expected_elem) = &list.elem_type {
+                    val.apply_expected_type(expected_elem);
+                    if val.data_type() != *expected_elem {
+                        return Err(RuntimeError::InvalidArgumentType {
+                            func: "appendf",
+                            expected: "matching list element type",
+                            actual: val.data_type(),
+                        });
+                    }
+                }
+                list.items.lock().expect("list lock poisoned").push(val);
+                return Ok(None);
+            }
+        };
+
+        Ok(Some(result))
     }
 }
 
@@ -655,6 +846,12 @@ fn evaluate_binary(op: RuntimeBinaryOp, lhs: Value, rhs: Value) -> Result<Value,
     match (op, &lhs, &rhs) {
         (RuntimeBinaryOp::Add, Value::Str(a), Value::Str(b)) => {
             Ok(Value::Str(format!("{}{}", a, b)))
+        }
+        (RuntimeBinaryOp::Add, Value::List(a), Value::List(b)) => {
+            let mut combined = a.items.lock().expect("list lock poisoned").clone();
+            combined.extend(b.items.lock().expect("list lock poisoned").iter().cloned());
+            let elem_type = a.elem_type.clone().or_else(|| b.elem_type.clone());
+            Ok(Value::List(ListData::new(elem_type, combined)))
         }
         (RuntimeBinaryOp::Div, _, _) => {
             if let (Some(a), Some(b)) = (as_f64(&lhs), as_f64(&rhs)) {
@@ -723,6 +920,39 @@ fn evaluate_binary(op: RuntimeBinaryOp, lhs: Value, rhs: Value) -> Result<Value,
                 right: rhs.data_type(),
             })
         }
+    }
+}
+
+fn resolve_index(idx: i64, len: usize, kind: &str) -> Result<usize, RuntimeError> {
+    let pos = if idx < 0 {
+        len as i128 + i128::from(idx)
+    } else {
+        i128::from(idx)
+    };
+    if pos < 0 || pos >= len as i128 {
+        Err(RuntimeError::IndexError(format!(
+            "{} index out of range",
+            kind
+        )))
+    } else {
+        Ok(pos as usize)
+    }
+}
+
+fn builtin_name(func: RuntimeBuiltin) -> &'static str {
+    match func {
+        RuntimeBuiltin::Inputf => "inputf",
+        RuntimeBuiltin::Typef => "typef",
+        RuntimeBuiltin::Intf => "intf",
+        RuntimeBuiltin::Floatf => "floatf",
+        RuntimeBuiltin::Strf => "strf",
+        RuntimeBuiltin::Boolf => "boolf",
+        RuntimeBuiltin::Absf => "absf",
+        RuntimeBuiltin::Powf => "powf",
+        RuntimeBuiltin::Minf => "minf",
+        RuntimeBuiltin::Maxf => "maxf",
+        RuntimeBuiltin::Lenf => "lenf",
+        RuntimeBuiltin::Appendf => "appendf",
     }
 }
 
