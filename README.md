@@ -109,6 +109,13 @@ sudo dpkg -i mofo_0.2.0_amd64.deb
   age: int = 25
   offset: int = -5
   ```
+- **Reassignment & Compound Assignment**:
+  Once declared with `: type`, variables can be reassigned with `=` or updated with `+=`, `-=`, `*=`, `/=`, `//=`, `%=`, `**=` while preserving their declared static type.
+  ```mofo
+  count: int = 10
+  count = count + 5
+  count *= 2
+  ```
 - **Input (`inputf`)**:
   Works like Python's `input([prompt])`: writes an optional prompt without a newline, reads one line from standard input, and strips the trailing newline.
   ```mofo

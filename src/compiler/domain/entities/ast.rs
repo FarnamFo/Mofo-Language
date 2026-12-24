@@ -87,6 +87,11 @@ pub enum ASTNode {
         var_type: String,
         value: Expression,
     },
+    Reassignment {
+        name: String,
+        op: Option<BinaryOp>,
+        value: Expression,
+    },
 }
 
 /// Expressions evaluated within statements.

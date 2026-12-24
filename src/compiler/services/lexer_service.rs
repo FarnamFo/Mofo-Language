@@ -138,15 +138,27 @@ impl<'a> LexCursor<'a> {
             }
             '+' => {
                 self.advance(ch);
-                Token::Plus
+                if self.consume_if('=') {
+                    Token::PlusAssign
+                } else {
+                    Token::Plus
+                }
             }
             '-' => {
                 self.advance(ch);
-                Token::Minus
+                if self.consume_if('=') {
+                    Token::MinusAssign
+                } else {
+                    Token::Minus
+                }
             }
             '%' => {
                 self.advance(ch);
-                Token::Percent
+                if self.consume_if('=') {
+                    Token::PercentAssign
+                } else {
+                    Token::Percent
+                }
             }
             '=' => {
                 self.advance(ch);
@@ -187,7 +199,13 @@ impl<'a> LexCursor<'a> {
             '*' => {
                 self.advance(ch);
                 if self.consume_if('*') {
-                    Token::DoubleStar
+                    if self.consume_if('=') {
+                        Token::DoubleStarAssign
+                    } else {
+                        Token::DoubleStar
+                    }
+                } else if self.consume_if('=') {
+                    Token::StarAssign
                 } else {
                     Token::Star
                 }
@@ -195,7 +213,13 @@ impl<'a> LexCursor<'a> {
             '/' => {
                 self.advance(ch);
                 if self.consume_if('/') {
-                    Token::DoubleSlash
+                    if self.consume_if('=') {
+                        Token::DoubleSlashAssign
+                    } else {
+                        Token::DoubleSlash
+                    }
+                } else if self.consume_if('=') {
+                    Token::SlashAssign
                 } else {
                     Token::Slash
                 }

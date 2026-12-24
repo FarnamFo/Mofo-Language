@@ -118,9 +118,18 @@ impl<'a> ParseCursor<'a> {
         let variable_name = name.clone();
         self.consume();
 
+        if let Some(assign_op) = self.consume_reassignment_op() {
+            let value = self.parse_expression()?;
+            return Ok(ASTNode::Reassignment {
+                name: variable_name,
+                op: assign_op,
+                value,
+            });
+        }
+
         self.expect(
             &Token::Colon,
-            &format!("Expected ':' after variable name '{}'.", variable_name),
+            &format!("Expected ':' or assignment operator after variable name '{}'.", variable_name),
         )?;
 
         let Some(Token::Type(var_type)) = self.current_token() else {
@@ -144,6 +153,24 @@ impl<'a> ParseCursor<'a> {
             var_type: variable_type,
             value,
         })
+    }
+
+    fn consume_reassignment_op(&mut self) -> Option<Option<BinaryOp>> {
+        let mapped = match self.current_token() {
+            Some(Token::Assign) => Some(None),
+            Some(Token::PlusAssign) => Some(Some(BinaryOp::Add)),
+            Some(Token::MinusAssign) => Some(Some(BinaryOp::Sub)),
+            Some(Token::StarAssign) => Some(Some(BinaryOp::Mul)),
+            Some(Token::SlashAssign) => Some(Some(BinaryOp::Div)),
+            Some(Token::DoubleSlashAssign) => Some(Some(BinaryOp::FloorDiv)),
+            Some(Token::PercentAssign) => Some(Some(BinaryOp::Mod)),
+            Some(Token::DoubleStarAssign) => Some(Some(BinaryOp::Pow)),
+            _ => None,
+        };
+        if mapped.is_some() {
+            self.consume();
+        }
+        mapped
     }
 
     fn parse_expression(&mut self) -> Result<Expression, CompileError> {

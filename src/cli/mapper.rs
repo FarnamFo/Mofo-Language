@@ -27,6 +27,11 @@ fn map_statement(node: ASTNode) -> Instruction {
             var_type,
             value: map_expression(value),
         },
+        ASTNode::Reassignment { name, op, value } => Instruction::Reassign {
+            name,
+            op: op.map(map_binary_op),
+            value: map_expression(value),
+        },
     }
 }
 

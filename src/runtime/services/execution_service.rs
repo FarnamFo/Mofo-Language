@@ -91,6 +91,34 @@ impl ExecutionService {
                 });
                 Ok(())
             }
+            Instruction::Reassign { name, op, value } => {
+                let existing = self
+                    .symbols
+                    .get(&name)
+                    .cloned()
+                    .ok_or_else(|| RuntimeError::UndefinedVariable(name.clone()))?;
+
+                let rhs = self.evaluate(&value)?;
+                let new_value = match op {
+                    None => rhs,
+                    Some(bin_op) => evaluate_binary(bin_op, existing.value, rhs)?,
+                };
+
+                if new_value.data_type() != existing.data_type {
+                    return Err(RuntimeError::TypeMismatch {
+                        name,
+                        expected: existing.data_type,
+                        actual: new_value.data_type(),
+                    });
+                }
+
+                self.symbols.save(VariableRecord {
+                    name,
+                    data_type: existing.data_type,
+                    value: new_value,
+                });
+                Ok(())
+            }
         }
     }
 

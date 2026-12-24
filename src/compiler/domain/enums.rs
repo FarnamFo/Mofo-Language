@@ -4,4 +4,5 @@ pub enum StatementKind {
     Print,
     Expression,
     Assignment,
+    Reassignment,
 }

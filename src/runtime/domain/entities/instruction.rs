@@ -55,6 +55,11 @@ pub enum Instruction {
         var_type: String,
         value: EvalExpr,
     },
+    Reassign {
+        name: String,
+        op: Option<RuntimeBinaryOp>,
+        value: EvalExpr,
+    },
 }
 
 /// Expressions evaluated at runtime.

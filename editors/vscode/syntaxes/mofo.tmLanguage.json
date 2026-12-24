@@ -50,12 +50,12 @@
           "match": "==|!=|<=|>=|<|>"
         },
         {
-          "name": "keyword.operator.arithmetic.mofo",
-          "match": "\\*\\*|//|[+\\-*/%]"
+          "name": "keyword.operator.assignment.mofo",
+          "match": "\\*\\*=|//=|[+\\-*/%]?="
         },
         {
-          "name": "keyword.operator.assignment.mofo",
-          "match": "="
+          "name": "keyword.operator.arithmetic.mofo",
+          "match": "\\*\\*|//|[+\\-*/%]"
         },
         {
           "name": "punctuation.separator.type.mofo",

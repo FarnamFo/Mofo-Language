@@ -105,21 +105,18 @@ fn test_in_memory_compile_and_execute_pipeline() {
 }
 
 #[test]
-fn test_parse_error_on_missing_type_annotation() {
+fn test_parse_error_on_malformed_declaration() {
     let lexer = LexerService::new();
     let parser = ParserService::new();
 
     let tokens = lexer
-        .tokenize("_my_var = \"Hello\"")
+        .tokenize("_my_var : = \"Hello\"")
         .expect("tokens should lex");
     let err = parser
         .parse_program(&tokens)
-        .expect_err("assignment without ': type' must fail to parse");
+        .expect_err("declaration without type name must fail to parse");
 
-    assert_eq!(
-        err,
-        CompileError::parse("Expected ':' after variable name '_my_var'.", None)
-    );
+    assert_eq!(err, CompileError::parse("Expected a type after ':'.", None));
 }
 
 #[test]
@@ -473,11 +470,11 @@ fn test_line_and_column_error_reporting() {
         "Lexing Error at 2:10: Unterminated string literal."
     );
 
-    let parse_err = run_source_captured("a: int = 1\n  b = 2")
+    let parse_err = run_source_captured("a: int = 1\n  b \"oops\"")
         .expect_err("parse error must report line:column");
     assert_eq!(
         parse_err.to_string(),
-        "Parsing Error at 2:5: Expected ':' after variable name 'b'."
+        "Parsing Error at 2:5: Expected ':' or assignment operator after variable name 'b'."
     );
 }
 
@@ -568,4 +565,58 @@ fn test_bool_and_comparison_errors() {
         bad_bang.to_string(),
         "Lexing Error at 1:14: Unexpected character '!'."
     );
+}
+
+#[test]
+fn test_variable_reassignment_and_compound_operators() {
+    let source = "\
+x: int = 10
+x = x + 5
+x += 3
+x -= 2
+x *= 2
+x //= 5
+x /= 2
+x **= 3
+x %= 5
+msg: str = \"Mofo\"
+msg += \" Lang\"
+flag: bool = True
+flag = False
+printf(x)
+printf(msg)
+printf(flag)";
+
+    let output = run_source_captured(source).expect("reassignment should succeed");
+    assert_eq!(output, vec!["2", "Mofo Lang", "False"]);
+}
+
+#[test]
+fn test_reassignment_requires_declared_variable_and_matching_type() {
+    let undeclared = run_source_captured("_my_var = \"Hello\"")
+        .expect_err("assigning to undeclared variable must fail");
+    assert_eq!(
+        undeclared.to_string(),
+        "Execution Error: Undefined variable: _my_var"
+    );
+
+    let undeclared_compound = run_source_captured("count += 1")
+        .expect_err("compound assignment on undeclared variable must fail");
+    assert_eq!(
+        undeclared_compound.to_string(),
+        "Execution Error: Undefined variable: count"
+    );
+
+    let type_mismatch = run_source_captured("x: int = 10\nx = \"oops\"")
+        .expect_err("reassigning wrong type must fail");
+    assert_eq!(
+        type_mismatch.to_string(),
+        "Execution Error: Type mismatch for variable 'x': expected 'int', got 'str'."
+    );
+
+    let compound_mismatch = run_source_captured("x: int = 10\nx += \"oops\"")
+        .expect_err("compound assignment with wrong type must fail");
+    assert!(compound_mismatch
+        .to_string()
+        .contains("Unsupported operand type(s) for '+'"));
 }
