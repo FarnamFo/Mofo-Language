@@ -1,0 +1,27 @@
+---
+name: mofo-language
+description: Write, static-check, contract-verify, and test Mofo Language (.mofo) programs reliably using mofo check --json and mofo test --json.
+---
+
+# Mofo Language Skill
+
+Use this skill whenever creating, editing, debugging, or testing `.mofo` source files.
+
+## Quick Rules (Avoid Hallucinated Python)
+1. **Explicit types on declarations:** `name: type = value` (`str`, `int`, `float`, `bool`, `type`, `list[T]`).
+2. **`*f` built-in names:** `printf(x)`, `inputf([p])`, `typef(x)`, `intf(x)`, `floatf(x)`, `strf(x)`, `boolf(x)`, `absf(x)`, `powf(b, e[, m])`, `minf(...)`, `maxf(...)`, `lenf(x)`, `appendf(xs, v)`, `rangef(...)`, and `assertf(cond[, msg])`.
+3. **4-space indentation only:** Tabs trigger `IndentationError`.
+4. **Contracts at top of `def`:** Place `requires <bool>` and `ensures <bool>` (referencing `result` when `-> return_type` is set) immediately below `def ...:`.
+5. **Isolated tests:** Put unit tests in 0-parameter void functions named `def test_*():` using `assertf(...)`.
+
+## Verification Loop
+Run both static check and tests in JSON mode on every edit:
+
+```bash
+mofo --json check path/to/file.mofo
+mofo --json test path/to/file_or_dir
+mofo --json path/to/file.mofo
+```
+
+- If `"ok": false`, read `"stage"`, `"error_type"`, `"line"`, `"column"`, and `"message"`, fix the exact line/type/contract issue, and re-run.
+- Never assume Python standard library modules (`import`), classes, dicts, slices, lambdas, or f-strings exist; Mofo intentionally keeps its grammar small, typed, and contract-checked.

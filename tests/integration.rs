@@ -145,7 +145,7 @@ fn test_cli_binary_exit_codes_and_examples() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "Mofo Language 0.4.0"
+        "Mofo Language 0.5.0"
     );
 
     let help = Command::new(bin).arg("--help").output().unwrap();
@@ -977,7 +977,7 @@ exit
 
     assert_eq!(buffer.lines(), vec!["15", "12", "24", "Hi Mofo"]);
     let prompts = String::from_utf8(prompt_out).unwrap();
-    assert!(prompts.contains("Mofo Language 0.4.0 (REPL)"));
+    assert!(prompts.contains("Mofo Language 0.5.0 (REPL)"));
     assert!(prompts.contains(">>> "));
     assert!(prompts.contains("... "));
 
@@ -1005,7 +1005,7 @@ fn test_cli_binary_repl_no_args() {
     let output = child.wait_with_output().expect("failed waiting on REPL");
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Mofo Language 0.4.0 (REPL)"));
+    assert!(stdout.contains("Mofo Language 0.5.0 (REPL)"));
     assert!(stdout.contains("42\n"));
 }
 
@@ -1480,4 +1480,52 @@ fn test_cli_json_check_and_run_diagnostics() {
     assert!(run_fail_out.contains("\"ok\":false,\"command\":\"run\""));
     assert!(run_fail_out.contains("\"stage\":\"runtime\""));
     assert!(run_fail_out.contains("\"error_type\":\"AssertionError\""));
+}
+
+#[test]
+fn test_static_contract_and_constant_bounds_checks() {
+    let false_req = run_source_captured("def f(x: int) -> int:\n    requires False\n    return x")
+        .expect_err("statically False requires must fail compile check");
+    assert!(false_req
+        .to_string()
+        .contains("requires condition is statically False"));
+
+    let false_req_cmp =
+        run_source_captured("def f(x: int) -> int:\n    requires 2 + 2 == 5\n    return x")
+            .expect_err("contradictory constant requires must fail compile check");
+    assert!(false_req_cmp
+        .to_string()
+        .contains("requires condition is statically False"));
+
+    let false_ens = run_source_captured("def f() -> int:\n    ensures not True\n    return 1")
+        .expect_err("statically False ensures must fail compile check");
+    assert!(false_ens
+        .to_string()
+        .contains("ensures condition is statically False"));
+
+    let zero_step = run_source_captured("for i in rangef(0, 10, 0):\n    printf(i)")
+        .expect_err("rangef zero step must fail statically");
+    let zero_step_msg = zero_step.to_string();
+    assert!(
+        zero_step_msg.starts_with("Type Error at ")
+            && zero_step_msg.contains("rangef() arg 3 must not be zero."),
+        "unexpected error: {}",
+        zero_step_msg
+    );
+
+    let oob_literal_pos = run_source_captured("printf([10, 20][2])")
+        .expect_err("constant out-of-bounds positive list index must fail statically");
+    assert!(oob_literal_pos
+        .to_string()
+        .contains("Constant list index 2 is out of bounds for length 2."));
+
+    let oob_literal_neg = run_source_captured("printf([10, 20][-3])")
+        .expect_err("constant out-of-bounds negative list index must fail statically");
+    assert!(oob_literal_neg
+        .to_string()
+        .contains("Constant list index -3 is out of bounds for length 2."));
+
+    let valid_literal_neg =
+        run_source_captured("printf([10, 20][-2])").expect("valid constant negative index passes");
+    assert_eq!(valid_literal_neg, vec!["10"]);
 }

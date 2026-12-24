@@ -322,6 +322,12 @@ impl TypeEnv {
                         ));
                     }
                 }
+                if args.len() == 3 && matches!(eval_const_expr(&args[2]), Some(ConstVal::Int(0))) {
+                    return Err(CompileError::type_error(
+                        "rangef() arg 3 must not be zero.",
+                        args[2].span.or(stmt.span),
+                    ));
+                }
 
                 self.check_loop_with_var(var_name, DataType::Int, body, stmt.span)
             }
@@ -375,6 +381,12 @@ impl TypeEnv {
                                 req.span.or(stmt.span),
                             ));
                         }
+                        if matches!(eval_const_expr(req), Some(v) if !v.is_truthy()) {
+                            return Err(CompileError::type_error(
+                                "requires condition is statically False (function can never be called).",
+                                req.span.or(stmt.span),
+                            ));
+                        }
                     }
 
                     if let Some(ret_dt) = &sig.return_type {
@@ -391,6 +403,12 @@ impl TypeEnv {
                                     "ensures condition must be 'bool', got '{}'.",
                                     t.label()
                                 ),
+                                ens.span.or(stmt.span),
+                            ));
+                        }
+                        if matches!(eval_const_expr(ens), Some(v) if !v.is_truthy()) {
+                            return Err(CompileError::type_error(
+                                "ensures condition is statically False (postcondition can never hold).",
                                 ens.span.or(stmt.span),
                             ));
                         }
@@ -552,6 +570,20 @@ impl TypeEnv {
                         format!("Index must be 'int', got '{}'.", idx_type.label()),
                         index.span.or(expr.span),
                     ));
+                }
+                if let Expression::ListLiteral(items) = &target.node {
+                    if let Some(ConstVal::Int(idx)) = eval_const_expr(index) {
+                        let len = items.len() as i64;
+                        if idx < -len || idx >= len {
+                            return Err(CompileError::type_error(
+                                format!(
+                                    "Constant list index {} is out of bounds for length {}.",
+                                    idx, len
+                                ),
+                                index.span.or(expr.span),
+                            ));
+                        }
+                    }
                 }
                 match target_type {
                     ExprType::Exact(DataType::List(inner)) => Ok(Some(ExprType::Exact(*inner))),
@@ -1020,5 +1052,167 @@ fn compare_op_symbol(op: CompareOp) -> &'static str {
         CompareOp::Le => "<=",
         CompareOp::Gt => ">",
         CompareOp::Ge => ">=",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum ConstVal {
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+}
+
+impl ConstVal {
+    fn is_truthy(&self) -> bool {
+        match self {
+            Self::Bool(b) => *b,
+            Self::Int(n) => *n != 0,
+            Self::Float(f) => *f != 0.0,
+            Self::Str(s) => !s.is_empty(),
+        }
+    }
+}
+
+/// Evaluates pure literal/constant expressions at compile time for static contract & bounds checks.
+fn eval_const_expr(expr: &Spanned<Expression>) -> Option<ConstVal> {
+    match &expr.node {
+        Expression::BoolLiteral(b) => Some(ConstVal::Bool(*b)),
+        Expression::IntLiteral(n) => Some(ConstVal::Int(*n)),
+        Expression::FloatLiteral(f) => Some(ConstVal::Float(*f)),
+        Expression::StringLiteral(s) => Some(ConstVal::Str(s.clone())),
+        Expression::Unary { op, operand } => {
+            let val = eval_const_expr(operand)?;
+            match (op, val) {
+                (UnaryOp::Not, v) => Some(ConstVal::Bool(!v.is_truthy())),
+                (UnaryOp::Plus, ConstVal::Int(n)) => Some(ConstVal::Int(n)),
+                (UnaryOp::Plus, ConstVal::Float(f)) => Some(ConstVal::Float(f)),
+                (UnaryOp::Minus, ConstVal::Int(n)) => n.checked_neg().map(ConstVal::Int),
+                (UnaryOp::Minus, ConstVal::Float(f)) => Some(ConstVal::Float(-f)),
+                _ => None,
+            }
+        }
+        Expression::Binary { op, left, right } => {
+            let lhs = eval_const_expr(left)?;
+            match op {
+                BinaryOp::And => {
+                    if !lhs.is_truthy() {
+                        Some(lhs)
+                    } else {
+                        eval_const_expr(right)
+                    }
+                }
+                BinaryOp::Or => {
+                    if lhs.is_truthy() {
+                        Some(lhs)
+                    } else {
+                        eval_const_expr(right)
+                    }
+                }
+                _ => {
+                    let rhs = eval_const_expr(right)?;
+                    eval_const_binary(*op, lhs, rhs)
+                }
+            }
+        }
+        Expression::Comparison { left, comparisons } => {
+            let mut prev = eval_const_expr(left)?;
+            for (op, rhs_expr) in comparisons {
+                let next = eval_const_expr(rhs_expr)?;
+                if !eval_const_compare(*op, &prev, &next)? {
+                    return Some(ConstVal::Bool(false));
+                }
+                prev = next;
+            }
+            Some(ConstVal::Bool(true))
+        }
+        _ => None,
+    }
+}
+
+fn eval_const_binary(op: BinaryOp, lhs: ConstVal, rhs: ConstVal) -> Option<ConstVal> {
+    match (op, lhs, rhs) {
+        (BinaryOp::Add, ConstVal::Str(a), ConstVal::Str(b)) => Some(ConstVal::Str(a + &b)),
+        (BinaryOp::Add, ConstVal::Int(a), ConstVal::Int(b)) => a.checked_add(b).map(ConstVal::Int),
+        (BinaryOp::Sub, ConstVal::Int(a), ConstVal::Int(b)) => a.checked_sub(b).map(ConstVal::Int),
+        (BinaryOp::Mul, ConstVal::Int(a), ConstVal::Int(b)) => a.checked_mul(b).map(ConstVal::Int),
+        (BinaryOp::Div, ConstVal::Int(a), ConstVal::Int(b)) => {
+            (b != 0).then(|| ConstVal::Float(a as f64 / b as f64))
+        }
+        (BinaryOp::FloorDiv, ConstVal::Int(a), ConstVal::Int(b)) => {
+            if b == 0 {
+                return None;
+            }
+            let d = a.checked_div(b)?;
+            let r = a.checked_rem(b)?;
+            Some(ConstVal::Int(if r != 0 && (r < 0) != (b < 0) {
+                d.checked_sub(1)?
+            } else {
+                d
+            }))
+        }
+        (BinaryOp::Mod, ConstVal::Int(a), ConstVal::Int(b)) => {
+            if b == 0 {
+                return None;
+            }
+            let r = a.checked_rem(b)?;
+            Some(ConstVal::Int(if r != 0 && (r < 0) != (b < 0) {
+                r.checked_add(b)?
+            } else {
+                r
+            }))
+        }
+        (BinaryOp::Pow, ConstVal::Int(a), ConstVal::Int(b)) if b >= 0 => {
+            u32::try_from(b).ok().and_then(|exp| a.checked_pow(exp)).map(ConstVal::Int)
+        }
+        _ => None,
+    }
+}
+
+fn eval_const_compare(op: CompareOp, lhs: &ConstVal, rhs: &ConstVal) -> Option<bool> {
+    match (lhs, rhs) {
+        (ConstVal::Int(a), ConstVal::Int(b)) => Some(match op {
+            CompareOp::Eq => a == b,
+            CompareOp::Ne => a != b,
+            CompareOp::Lt => a < b,
+            CompareOp::Le => a <= b,
+            CompareOp::Gt => a > b,
+            CompareOp::Ge => a >= b,
+        }),
+        (ConstVal::Bool(a), ConstVal::Bool(b)) => Some(match op {
+            CompareOp::Eq => a == b,
+            CompareOp::Ne => a != b,
+            CompareOp::Lt => !a && *b,
+            CompareOp::Le => *a <= *b,
+            CompareOp::Gt => *a && !b,
+            CompareOp::Ge => *a >= *b,
+        }),
+        (ConstVal::Str(a), ConstVal::Str(b)) => Some(match op {
+            CompareOp::Eq => a == b,
+            CompareOp::Ne => a != b,
+            CompareOp::Lt => a < b,
+            CompareOp::Le => a <= b,
+            CompareOp::Gt => a > b,
+            CompareOp::Ge => a >= b,
+        }),
+        (ConstVal::Float(a), ConstVal::Float(b)) => match op {
+            CompareOp::Eq => Some(a == b),
+            CompareOp::Ne => Some(a != b),
+            CompareOp::Lt => Some(a < b),
+            CompareOp::Le => Some(a <= b),
+            CompareOp::Gt => Some(a > b),
+            CompareOp::Ge => Some(a >= b),
+        },
+        (ConstVal::Int(a), ConstVal::Float(b)) => {
+            eval_const_compare(op, &ConstVal::Float(*a as f64), &ConstVal::Float(*b))
+        }
+        (ConstVal::Float(a), ConstVal::Int(b)) => {
+            eval_const_compare(op, &ConstVal::Float(*a), &ConstVal::Float(*b as f64))
+        }
+        _ => match op {
+            CompareOp::Eq => Some(false),
+            CompareOp::Ne => Some(true),
+            _ => None,
+        },
     }
 }

@@ -13,5 +13,5 @@ Adds language support, syntax highlighting, and the Mofo dinosaur icon for `.mof
 Download `mofo-language-<version>.vsix` from GitHub Releases (or build it with `npx @vscode/vsce package`) and install it:
 
 ```sh
-code --install-extension mofo-language-0.4.0.vsix
+code --install-extension mofo-language-0.5.0.vsix
 ```

@@ -12,8 +12,10 @@ src/
 │   ├── enums.rs                     # DataType (str, int, float, bool, type, list[T])
 │   └── errors.rs                    # MofoError & CLI exit codes
 ├── cli/                             # Driving CLI adapter & composition root
+│   ├── json.rs                      # Pure-std single-line JSON diagnostic & summary formatter
 │   ├── mapper.rs                    # Maps compiler AST -> runtime instructions
-│   └── runner.rs                    # Arg parsing, wiring calls, error handling
+│   ├── runner.rs                    # Arg parsing, wiring calls, error handling
+│   └── test_runner.rs               # Discovers and isolates `def test_*():` runs
 ├── compiler/                        # Bounded context: source -> AST
 │   ├── domain/
 │   │   ├── entities/                # Token, ASTNode, Expression, Program

@@ -1,0 +1,137 @@
+# AGENTS.md — Mofo Language Guide for AI Agents
+
+This file is the canonical reference for AI coding agents writing `.mofo` programs or working on the Mofo Language compiler/runtime repository (`v0.5.0`).
+
+---
+
+## 1. Mofo Language Exact Specification
+
+Mofo is a **statically typed**, **Python-inspired**, **indentation-scoped** interpreted language with built-in **design-by-contract** verification.
+
+### Primitive & Generic Types
+- `str` — UTF-8 string literal (`"hello"`)
+- `int` — signed 64-bit integer (`42`, `-5`)
+- `float` — 64-bit IEEE float (`3.14`)
+- `bool` — boolean (`True`, `False`)
+- `type` — first-class type tag returned by `typef(x)`
+- `list[T]` — homogeneous mutable list (`list[int]`, `list[str]`, `list[float]`, `list[bool]`, nested `list[list[int]]`)
+
+> **Important:** Empty list literals `[]` require an explicit typed target (`xs: list[int] = []` or typed return/parameter); untyped `printf([])` fails static type checking.
+
+### Declarations & Reassignment
+Every variable **must** be declared with an explicit type annotation before use:
+```mofo
+count: int = 0
+ratio: float = 5 / 2
+items: list[int] = [1, 2, 3]
+```
+After declaration, variables and list elements can be updated while preserving their static type:
+```mofo
+count = count + 1
+count += 2          # supports +=, -=, *=, /=, //=, %=, **=
+items[0] = 99
+items[-1] += 10
+```
+
+### Operators & Comparisons
+- Arithmetic: `+`, `-`, `*`, `/` (always produces `float`), `//` (floor div), `%` (floor mod), `**` (power), unary `+` / `-`
+- Comparisons (chained Python-style supported): `==`, `!=`, `<`, `<=`, `>`, `>=`
+- Logical (short-circuiting): `and`, `or`, `not`
+- Indexing: `xs[i]` and `s[i]` support negative indices; `str` is immutable (`s[0] = "x"` is a type error).
+
+### Control Flow (Spaces Only — No Tabs)
+- `if <cond>:` / `elif <cond>:` / `else:`
+- `while <cond>:`
+- `for i in rangef(stop):` / `rangef(start, stop[, step]):`
+- `for item in items:` (supports `list[T]` and `str`)
+- Loop controls: `break`, `continue`, `pass`
+- Comments: `# inline or full-line`
+
+### Functions & Design-by-Contract (`def`, `requires`, `ensures`, `assertf`)
+Functions require typed parameters and use `-> <type>` when returning a value (omit `-> ...` for void procedures):
+```mofo
+def clamp(value: int, low: int, high: int) -> int:
+    requires low <= high
+    ensures low <= result <= high
+    if value < low:
+        return low
+    if value > high:
+        return high
+    return value
+```
+Contract rules:
+- `requires <bool_expr>` and `ensures <bool_expr>` must appear at the **top** of the `def` body.
+- `ensures` binds `result` (only when `-> return_type` is declared).
+- All non-void control-flow paths must definitely `return`.
+- `TypeCheckerService` rejects non-`bool` contracts, statically `False` `requires`/`ensures` clauses, `rangef(..., 0)` constant zero step, and out-of-bounds constant `ListLiteral` indices during `mofo check`.
+- Runtime assertion statement: `assertf(condition)` or `assertf(condition, "message")` (**parentheses are required**).
+
+### Built-in Functions (`*f` Naming Convention)
+| Function | Purpose |
+| --- | --- |
+| `printf(expr)` | Print value followed by newline (statement) |
+| `inputf([prompt]) -> str` | Optional prompt (no newline), reads line from stdin |
+| `typef(expr) -> type` | Returns runtime type tag (`<class 'int'>`, etc.) |
+| `intf([x]) -> int` | Converts numeric/str/bool to `int` (`0` default) |
+| `floatf([x]) -> float` | Converts numeric/str/bool to `float` (`0.0` default) |
+| `strf([x]) -> str` | Converts value to `str` (`""` default) |
+| `boolf([x]) -> bool` | Converts value using Python truthiness (`False` default) |
+| `absf(x)` | Absolute value (`int` or `float`) |
+| `powf(base, exp[, mod])` | Exponentiation (3-arg modular exponentiation for ints) |
+| `minf(a, ...)` / `maxf(a, ...)` | Minimum / maximum across 2+ args (or a list) |
+| `lenf(x) -> int` | Length of `str` or `list[T]` |
+| `appendf(items, val)` | Appends `val` to mutable `list[T]` in place (statement) |
+| `rangef(stop \| start, stop[, step])` | Integer range iterator in `for ... in rangef(...)` |
+
+### Common Python Pitfalls to Avoid (Unsupported in Mofo)
+- Do **NOT** omit `: type` on initial variable declarations (`x = 1` fails to parse).
+- Do **NOT** use Python names without `f`: use `printf`, `inputf`, `typef`, `intf`, `floatf`, `strf`, `boolf`, `absf`, `powf`, `minf`, `maxf`, `lenf`, `appendf`, `rangef`, and `assertf(...)`.
+- Do **NOT** use bare `assert cond` — always write `assertf(cond)` or `assertf(cond, "msg")`.
+- Do **NOT** call methods like `items.append(x)` — use `appendf(items, x)`.
+- Do **NOT** use tabs for indentation — use 4 spaces per block.
+- Unsupported syntax: `import`, `class`, `dict` (`{}`), `tuple`, slicing (`xs[1:3]`), list comprehensions, `lambda`, f-strings (`f"{x}"`), `try`/`except`, default parameter values.
+
+---
+
+## 2. Deterministic Agent Verification Workflow (`--json` CLI)
+
+Always verify `.mofo` files with structured JSON output before concluding:
+
+1. **Static lex, parse, type-check, and contract check (no execution):**
+   ```bash
+   mofo --json check path/to/file.mofo
+   ```
+   - Pass (`exit 0`): `{"ok":true,"command":"check","file":"..."}`
+   - Failure (`exit 1`): `{"ok":false,"command":"check","file":"...","stage":"lex|parse|typecheck|io|cli","error_type":"...","line":12,"column":5,"message":"..."}`
+
+2. **Run isolated unit tests (`def test_*():`):**
+   Write zero-parameter void functions named `test_*` using `assertf(...)` and contracts:
+   ```mofo
+   def test_addition():
+       assertf(1 + 1 == 2)
+   ```
+   Run one file or recursively discover all `.mofo` files in a directory:
+   ```bash
+   mofo --json test path/to/file_or_dir
+   ```
+   Each `test_*` executes in its own isolated runtime symbol scope; non-test `.mofo` files are type-checked without being executed.
+
+3. **Execute a program and inspect captured stdout:**
+   ```bash
+   mofo --json path/to/file.mofo
+   ```
+   Returns `{"ok":true,"command":"run","file":"...","output":[...]}` on exit `0` or a structured diagnostic (`"stage":"runtime"`, e.g. `PreconditionError`, `PostconditionError`, `AssertionError`, `IndexError`, `ZeroDivisionError`) on exit `1`.
+
+---
+
+## 3. Repository Architecture (For Compiler/Runtime Contributors)
+
+This crate (`Cargo.toml`, zero external dependencies) uses a strict **Hexagonal (Ports & Adapters)** layout:
+- `src/shared/` — cross-cutting `DataType`, `MofoError`, `DiagnosticMeta`
+- `src/compiler/` — bounded context (`domain/`, `ports/`, `services/`, `helpers/`, `adapters/`) orchestrating `LexerService` -> `ParserService` -> `TypeCheckerService`
+- `src/runtime/` — bounded context (`ExecutionService`, value model, I/O & symbol ports/adapters)
+- `src/cli/` — composition root (`runner.rs`, `mapper.rs`, `json.rs`, `test_runner.rs`)
+- Verify all repository changes with:
+  ```bash
+  cargo test --locked
+  ```
