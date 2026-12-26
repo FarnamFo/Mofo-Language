@@ -151,7 +151,9 @@ impl<'a> ModuleLinker<'a> {
                 var_map.insert(var_name.clone(), mangle(id, &var_name));
             }
             for s_name in own_structs {
-                struct_map.insert(s_name.clone(), mangle(id, &s_name));
+                let mangled = mangle(id, &s_name);
+                struct_map.insert(s_name.clone(), mangled.clone());
+                fn_map.insert(s_name, mangled);
             }
         }
 
@@ -688,6 +690,24 @@ fn rewrite_type_str(raw: &str, struct_map: &HashMap<String, String>) -> String {
         .and_then(|r| r.strip_suffix(']'))
     {
         return format!("Option[{}]", rewrite_type_str(rest, struct_map));
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("Result[")
+        .and_then(|r| r.strip_suffix(']'))
+    {
+        let mut depth = 0usize;
+        for (idx, ch) in rest.char_indices() {
+            match ch {
+                '[' => depth += 1,
+                ']' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    let ok_t = rewrite_type_str(&rest[..idx], struct_map);
+                    let err_t = rewrite_type_str(&rest[idx + 1..], struct_map);
+                    return format!("Result[{}, {}]", ok_t, err_t);
+                }
+                _ => {}
+            }
+        }
     }
     if let Some(rest) = trimmed
         .strip_prefix("dict[")

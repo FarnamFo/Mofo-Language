@@ -1,8 +1,8 @@
-# mofo@0.5.0 | AI-SPEC (indent=4sp;NO tabs;comments=#)
+# mofo@0.6.0 | AI-SPEC (indent=4sp;NO tabs;comments=#)
 
 ## TYPES
-T := str | int(i64) | float(f64) | bool(True|False) | type | list[T] | dict[K,V] | Option[T] | StructName
-K := str|int|bool; empty `[]`/`{}` require typed target; `None` matches Option[T]; list/dict/struct=mut_ref; str=immut
+T := str | int(i64) | float(f64) | bool(True|False) | type | list[T] | dict[K,V] | Option[T] | Result[T,E] | StructName
+K := str|int|bool; empty `[]`/`{}` require typed target; `None` matches Option[T]; `Ok(v)`/`Err(e)` match Result[T,E]; list/dict/struct=mut_ref; str=immut
 
 ## GRAMMAR
 Decl    := id ":" T "=" Expr                      # :T MANDATORY on init
@@ -25,18 +25,19 @@ Stmt    := Import|Struct|Decl|Assign|If|While|ForRng|ForEach|LoopCtl|Fn|Ret|Expr
 Arith   := + - * / // % ** u+ u-  # / -> float always; //,% = Py floor; int+float -> float; + concats str|list[T]
 Cmp     := == != < <= > >= in "not in"  # Py-chained short-circuit -> bool; `in` works on str,list[T],dict[K,V]
 Logic   := and or not                      # short-circuit value; falsy={False,0,0.0,"",[],{},None}
-Narrow  := `if x!=None:` | `if x==None: exit` | `requires x!=None` -> narrows x:Option[T] to T
+Narrow  := `if x!=None:` | `if x==None: exit` | `requires x!=None` -> Option[T]=>T; `if is_okf(r):` | `if is_errf(r): exit` | `requires is_okf(r)` -> proves Result[T,E] variant
 Index   := target"["int"]"                 # i<0 -> len+i; literal-list oob rejected statically
 Slice   := target"["[int]":"[int][":"[int]]"]" # new str|list[T]; step==0 rejected statically
 
-## BUILTINS (*f suffix required)
+## BUILTINS (*f suffix required, except Ok/Err)
 inputf(p?:str)->str | typef(x)->type | intf(x?)->int | floatf(x?)->float
 strf(x?)->str | boolf(x?)->bool | absf(n)->n | powf(b,e[,m])->num
 minf(a,b,...|list[T])->T | maxf(a,b,...|list[T])->T | lenf(str|list[T]|dict[K,V])->int
 popf(xs:list[T],i?:int)->T | splitf(s:str,sep?:str)->list[str] | joinf(sep:str,xs:list[str])->str | trimf(s:str)->str
 formatf(tmpl:str,...)->str | replacef(s:str,old:str,new:str)->str | upperf(s:str)->str | lowerf(s:str)->str
 keysf(d:dict[K,V])->list[K] | valuesf(d:dict[K,V])->list[V] | getf(d:dict[K,V],k:K)->Option[V] | unwrapf(o:Option[T],d?:T)->T
-argsf()->list[str] | envf(name:str)->Option[str] | existsf(path:str)->bool | readf(path:str)->str
+Ok(v)->Result[T,E] | Err(e)->Result[T,E] | is_okf(r)->bool | is_errf(r)->bool | unwrap_okf(r,d?:T)->T | unwrap_errf(r)->E
+argsf()->list[str] | envf(name:str)->Option[str] | existsf(path:str)->bool | readf(path:str)->str | try_readf(path:str)->Result[str,str] | try_intf(s:str)->Result[int,str]
 # Statements (not exprs): printf(x), appendf(xs,v), sortf(xs), writef(path:str,content:str), assertf(cond[,msg])
 # String escapes: \n \r \t \" \\ (others -> InvalidEscape)
 

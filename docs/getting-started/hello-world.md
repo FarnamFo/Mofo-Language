@@ -43,7 +43,7 @@ mofo
 ```
 
 ```text
-Mofo Language 0.5.0 (REPL)
+Mofo Language 0.6.0 (REPL)
 Type 'exit' or 'quit' (or press Ctrl+D) to exit.
 >>> name: str = "Mofo"
 >>> printf("Hello, " + name + "!")

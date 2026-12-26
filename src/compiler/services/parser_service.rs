@@ -789,6 +789,17 @@ impl<'a> ParseCursor<'a> {
                 self.expect(&Token::BracketClose, "Expected ']' after Option inner type.")?;
                 Ok(format!("Option[{}]", inner))
             }
+            Some(Token::Identifier(id)) if id == "Result" => {
+                self.consume();
+                self.expect(&Token::BracketOpen, "Expected '[' after 'Result' type.")?;
+                let ok_ty =
+                    self.parse_type_annotation("Expected ok type inside 'Result[T, E]'.")?;
+                self.expect(&Token::Comma, "Expected ',' between Result ok and error types.")?;
+                let err_ty =
+                    self.parse_type_annotation("Expected error type inside 'Result[T, E]'.")?;
+                self.expect(&Token::BracketClose, "Expected ']' after Result error type.")?;
+                Ok(format!("Result[{}, {}]", ok_ty, err_ty))
+            }
             Some(Token::Identifier(id)) => {
                 let ty = id.clone();
                 self.consume();
@@ -1285,8 +1296,18 @@ impl<'a> ParseCursor<'a> {
             | BuiltinFn::Lowerf
             | BuiltinFn::Envf
             | BuiltinFn::Existsf
-            | BuiltinFn::Readf => count == 1,
-            BuiltinFn::Popf | BuiltinFn::Splitf | BuiltinFn::Unwrapf => count == 1 || count == 2,
+            | BuiltinFn::Readf
+            | BuiltinFn::Ok
+            | BuiltinFn::Err
+            | BuiltinFn::IsOkf
+            | BuiltinFn::IsErrf
+            | BuiltinFn::UnwrapErrf
+            | BuiltinFn::TryReadf
+            | BuiltinFn::TryIntf => count == 1,
+            BuiltinFn::Popf
+            | BuiltinFn::Splitf
+            | BuiltinFn::Unwrapf
+            | BuiltinFn::UnwrapOkf => count == 1 || count == 2,
             BuiltinFn::Powf => count == 2 || count == 3,
             BuiltinFn::Replacef => count == 3,
             BuiltinFn::Appendf | BuiltinFn::Joinf | BuiltinFn::Getf | BuiltinFn::Writef => {
@@ -1317,8 +1338,18 @@ impl<'a> ParseCursor<'a> {
             | BuiltinFn::Lowerf
             | BuiltinFn::Envf
             | BuiltinFn::Existsf
-            | BuiltinFn::Readf => "1",
-            BuiltinFn::Popf | BuiltinFn::Splitf | BuiltinFn::Unwrapf => "1 or 2",
+            | BuiltinFn::Readf
+            | BuiltinFn::Ok
+            | BuiltinFn::Err
+            | BuiltinFn::IsOkf
+            | BuiltinFn::IsErrf
+            | BuiltinFn::UnwrapErrf
+            | BuiltinFn::TryReadf
+            | BuiltinFn::TryIntf => "1",
+            BuiltinFn::Popf
+            | BuiltinFn::Splitf
+            | BuiltinFn::Unwrapf
+            | BuiltinFn::UnwrapOkf => "1 or 2",
             BuiltinFn::Powf => "2 or 3",
             BuiltinFn::Replacef => "3",
             BuiltinFn::Appendf | BuiltinFn::Joinf | BuiltinFn::Getf | BuiltinFn::Writef => "2",

@@ -22,6 +22,9 @@ printf(greeting)
 | `bool` | Boolean value | `True`, `False` | `<class 'bool'>` |
 | `type` | First-class runtime type tag | `typef(42)` | `<class 'type'>` |
 | `list[T]` | Homogeneous typed mutable list | `[10, 20, 30]` | `<class 'list'>` |
+| `dict[K, V]` | Homogeneous typed mutable dictionary | `{"a": 1}` | `<class 'dict'>` |
+| `Option[T]` | Safe nullable wrapper (`T` or `None`) | `None` | `<class 'None'>` / `<class 'T'>` |
+| `Result[T, E]` | Checked success/error wrapper (`Ok` / `Err`) | `Ok(1)` / `Err("no")` | `<class 'Result[int, str]'>` |
 
 ## Variable Declarations
 

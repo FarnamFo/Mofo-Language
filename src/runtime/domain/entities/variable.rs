@@ -135,6 +135,31 @@ impl PartialEq for StructData {
     }
 }
 
+/// Tagged `Result[T, E]` value carrying optional static type annotations.
+#[derive(Debug, Clone)]
+pub enum ResultData {
+    Ok {
+        value: Box<Value>,
+        ok_type: Option<DataType>,
+        err_type: Option<DataType>,
+    },
+    Err {
+        error: Box<Value>,
+        ok_type: Option<DataType>,
+        err_type: Option<DataType>,
+    },
+}
+
+impl PartialEq for ResultData {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Ok { value: a, .. }, Self::Ok { value: b, .. }) => a == b,
+            (Self::Err { error: a, .. }, Self::Err { error: b, .. }) => a == b,
+            _ => false,
+        }
+    }
+}
+
 /// Runtime value stored in variables and produced by expressions.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -146,6 +171,7 @@ pub enum Value {
     None,
     List(ListData),
     Dict(DictData),
+    Result(ResultData),
     Struct(StructData),
 }
 
@@ -189,6 +215,24 @@ impl Value {
                     DataType::Dict(Box::new(k), Box::new(v))
                 }
             }
+            Self::Result(res) => match res {
+                ResultData::Ok {
+                    value,
+                    ok_type,
+                    err_type,
+                } => DataType::Result(
+                    Box::new(ok_type.clone().unwrap_or_else(|| value.data_type())),
+                    Box::new(err_type.clone().unwrap_or(DataType::Type)),
+                ),
+                ResultData::Err {
+                    error,
+                    ok_type,
+                    err_type,
+                } => DataType::Result(
+                    Box::new(ok_type.clone().unwrap_or(DataType::Type)),
+                    Box::new(err_type.clone().unwrap_or_else(|| error.data_type())),
+                ),
+            },
             Self::Struct(s) => DataType::Struct(s.struct_name.clone()),
         }
     }
@@ -200,7 +244,7 @@ impl Value {
             Self::Int(n) => *n != 0,
             Self::Float(n) => *n != 0.0,
             Self::Str(s) => !s.is_empty(),
-            Self::Type(_) | Self::Struct(_) => true,
+            Self::Type(_) | Self::Struct(_) | Self::Result(_) => true,
             Self::None => false,
             Self::List(list) => !list.items.lock().expect("list lock poisoned").is_empty(),
             Self::Dict(dict) => !dict.inner.lock().expect("dict lock poisoned").order.is_empty(),
@@ -212,6 +256,24 @@ impl Value {
         match expected {
             DataType::Option(inner) => {
                 matches!(self, Self::None) || self.matches_type(inner)
+            }
+            DataType::Result(exp_ok, exp_err) => {
+                if let Self::Result(res) = self {
+                    match res {
+                        ResultData::Ok {
+                            value, err_type, ..
+                        } => {
+                            value.matches_type(exp_ok)
+                                && err_type.as_ref().is_none_or(|et| et == exp_err.as_ref())
+                        }
+                        ResultData::Err { error, ok_type, .. } => {
+                            error.matches_type(exp_err)
+                                && ok_type.as_ref().is_none_or(|ot| ot == exp_ok.as_ref())
+                        }
+                    }
+                } else {
+                    false
+                }
             }
             DataType::List(expected_inner) => {
                 if let Self::List(list) = self {
@@ -287,6 +349,34 @@ impl Value {
                     val.apply_expected_type(v);
                 }
             }
+            (Self::Result(res), DataType::Result(exp_ok, exp_err)) => match res {
+                ResultData::Ok {
+                    value,
+                    ok_type,
+                    err_type,
+                } => {
+                    value.apply_expected_type(exp_ok);
+                    if ok_type.is_none() {
+                        *ok_type = Some((**exp_ok).clone());
+                    }
+                    if err_type.is_none() {
+                        *err_type = Some((**exp_err).clone());
+                    }
+                }
+                ResultData::Err {
+                    error,
+                    ok_type,
+                    err_type,
+                } => {
+                    error.apply_expected_type(exp_err);
+                    if ok_type.is_none() {
+                        *ok_type = Some((**exp_ok).clone());
+                    }
+                    if err_type.is_none() {
+                        *err_type = Some((**exp_err).clone());
+                    }
+                }
+            },
             _ => {}
         }
     }
@@ -345,6 +435,18 @@ impl fmt::Display for Value {
                 }
                 f.write_str("}")
             }
+            Self::Result(res) => match res {
+                ResultData::Ok { value, .. } => {
+                    f.write_str("Ok(")?;
+                    fmt_repr(value, f)?;
+                    f.write_str(")")
+                }
+                ResultData::Err { error, .. } => {
+                    f.write_str("Err(")?;
+                    fmt_repr(error, f)?;
+                    f.write_str(")")
+                }
+            },
             Self::Struct(s) => {
                 let guard = s.fields.lock().expect("struct lock poisoned");
                 write!(f, "{}(", s.struct_name)?;

@@ -4,7 +4,7 @@ Adds language support, syntax highlighting, and the Mofo dinosaur icon for `.mof
 
 ## Features
 
-- Syntax highlighting for `.mofo` (`str`, `int`, `float`, `bool`, `type`, `list`, `dict`, `Option`, `struct`, contracts, and `*f` built-ins)
+- Syntax highlighting for `.mofo` (`str`, `int`, `float`, `bool`, `type`, `list`, `dict`, `Option`, `Result`, `struct`, contracts, and `*f` built-ins)
 - Inline compiler diagnostics on open and save via `mofo --json check` (configure `mofo.executablePath` and `mofo.checkOnSave` in Settings)
 - Language icon registration for `.mofo`
 - **Mofo File Icons** theme (`Preferences: File Icon Theme` -> **Mofo File Icons**) to display the Mofo logo next to `.mofo` files in the Explorer sidebar
@@ -14,5 +14,5 @@ Adds language support, syntax highlighting, and the Mofo dinosaur icon for `.mof
 Download `mofo-language-<version>.vsix` from GitHub Releases (or build it with `npx @vscode/vsce package`) and install it:
 
 ```sh
-code --install-extension mofo-language-0.5.0.vsix
+code --install-extension mofo-language-0.6.0.vsix
 ```

@@ -19,7 +19,7 @@ use crate::runtime::helpers::dtos::ExecuteProgramRequest;
 use crate::runtime::services::execution_service::ExecutionService;
 use crate::shared::errors::{DiagnosticMeta, MofoError};
 
-pub const VERSION: &str = "Mofo Language 0.5.0";
+pub const VERSION: &str = "Mofo Language 0.6.0";
 
 /// Driving CLI adapter: handles flags, launches REPL when no file is given, or runs commands.
 pub fn run_cli(args: &[String]) -> Result<(), MofoError> {

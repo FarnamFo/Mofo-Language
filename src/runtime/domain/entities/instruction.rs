@@ -66,6 +66,14 @@ pub enum RuntimeBuiltin {
     Existsf,
     Readf,
     Writef,
+    Ok,
+    Err,
+    IsOkf,
+    IsErrf,
+    UnwrapOkf,
+    UnwrapErrf,
+    TryReadf,
+    TryIntf,
 }
 
 /// Typed parameter in a runtime function definition.

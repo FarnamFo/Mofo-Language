@@ -145,7 +145,7 @@ fn test_cli_binary_exit_codes_and_examples() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "Mofo Language 0.5.0"
+        "Mofo Language 0.6.0"
     );
 
     let help = Command::new(bin).arg("--help").output().unwrap();
@@ -986,7 +986,7 @@ exit
 
     assert_eq!(buffer.lines(), vec!["15", "12", "24", "Hi Mofo"]);
     let prompts = String::from_utf8(prompt_out).unwrap();
-    assert!(prompts.contains("Mofo Language 0.5.0 (REPL)"));
+    assert!(prompts.contains("Mofo Language 0.6.0 (REPL)"));
     assert!(prompts.contains(">>> "));
     assert!(prompts.contains("... "));
 
@@ -1014,7 +1014,7 @@ fn test_cli_binary_repl_no_args() {
     let output = child.wait_with_output().expect("failed waiting on REPL");
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Mofo Language 0.5.0 (REPL)"));
+    assert!(stdout.contains("Mofo Language 0.6.0 (REPL)"));
     assert!(stdout.contains("42\n"));
 }
 
@@ -2472,5 +2472,162 @@ def test_sandbox_isolation():
         "mofo test isolation failed: stdout={}, stderr={}",
         String::from_utf8_lossy(&test_run.stdout),
         String::from_utf8_lossy(&test_run.stderr)
+    );
+}
+
+#[test]
+fn test_result_type_ok_err_narrowing_and_try_builtins() {
+    use mofo_language::runtime::adapters::memory::env_provider::InMemoryEnvProvider;
+    use mofo_language::runtime::adapters::memory::file_system::InMemoryFileSystem;
+    use mofo_language::runtime::adapters::wiring::build_execution_service::build_buffered_execution_service_with_env_fs;
+
+    let mut files = HashMap::new();
+    files.insert("cfg.txt".to_string(), "  84 ".to_string());
+    let fs = InMemoryFileSystem::from_files(files);
+    let env = InMemoryEnvProvider::new(Vec::new(), HashMap::new());
+
+    let source = "\
+def safe_div(a: int, b: int) -> Result[int, str]:
+    if b == 0:
+        return Err(\"zero\")
+    return Ok(a // b)
+
+def extract_checked(r: Result[int, str]) -> int:
+    requires is_okf(r)
+    return unwrap_okf(r) + 1
+
+def parse_from_file(path: str) -> Result[int, str]:
+    text_res: Result[str, str] = try_readf(path)
+    if is_errf(text_res):
+        return Err(unwrap_errf(text_res))
+    raw: str = unwrap_okf(text_res)
+    num_res: Result[int, str] = try_intf(raw)
+    if not is_okf(num_res):
+        return Err(unwrap_errf(num_res))
+    return Ok(unwrap_okf(num_res))
+
+r_ok: Result[int, str] = safe_div(20, 4)
+r_err: Result[int, str] = safe_div(20, 0)
+printf(r_ok)
+printf(r_err)
+printf(r_ok == Ok(5))
+printf(r_err == Err(\"zero\"))
+printf(extract_checked(r_ok))
+printf(unwrap_okf(r_err, -1))
+
+empty_ok: Result[list[int], str] = Ok([])
+printf(lenf(unwrap_okf(empty_ok)))
+
+from_cfg: Result[int, str] = parse_from_file(\"cfg.txt\")
+from_missing: Result[int, str] = parse_from_file(\"missing.txt\")
+bad_num: Result[int, str] = try_intf(\"abc\")
+if is_okf(from_cfg):
+    printf(unwrap_okf(from_cfg))
+if is_errf(from_missing):
+    printf(\"missing_file\")
+if is_errf(bad_num):
+    printf(unwrap_errf(bad_num))";
+
+    let mut vfs = HashMap::new();
+    vfs.insert("main.mofo".to_string(), source.to_string());
+    let compiled = build_in_memory_compile_service(vfs)
+        .compile_file(CompileFileRequest {
+            path: "main.mofo".to_string(),
+        })
+        .expect("result program should compile");
+
+    let (mut exec, buffer, _) =
+        build_buffered_execution_service_with_env_fs(Vec::new(), fs, env);
+    let report = exec
+        .execute_program(ExecuteProgramRequest {
+            instructions: program_to_instructions(compiled.program),
+        })
+        .expect("result execution should pass");
+
+    assert_eq!(report.status, ExecutionStatus::Completed);
+    assert_eq!(
+        buffer.lines(),
+        vec![
+            "Ok(5)",
+            "Err('zero')",
+            "True",
+            "True",
+            "6",
+            "-1",
+            "0",
+            "84",
+            "missing_file",
+            "Invalid int literal 'abc'.",
+        ]
+    );
+
+    // Multi-file import with Result[Struct, str]
+    let mut mod_files = HashMap::new();
+    mod_files.insert(
+        "item_mod.mofo".to_string(),
+        "struct Box:\n    val: int\ndef make_box(n: int) -> Result[Box, str]:\n    if n < 0:\n        return Err(\"neg\")\n    return Ok(Box(n))".to_string(),
+    );
+    mod_files.insert(
+        "entry.mofo".to_string(),
+        "from item_mod import Box, make_box\nr: Result[Box, str] = make_box(7)\nif is_okf(r):\n    printf(unwrap_okf(r).val)".to_string(),
+    );
+    let mod_compiled = build_in_memory_compile_service(mod_files)
+        .compile_file(CompileFileRequest {
+            path: "entry.mofo".to_string(),
+        })
+        .expect("multi-file Result[Struct, str] should compile");
+    let (mut mod_exec, mod_buf) = build_buffered_execution_service();
+    mod_exec
+        .execute_program(ExecuteProgramRequest {
+            instructions: program_to_instructions(mod_compiled.program),
+        })
+        .expect("multi-file Result[Struct, str] should run");
+    assert_eq!(mod_buf.lines(), vec!["7"]);
+}
+
+#[test]
+fn test_result_static_and_runtime_errors() {
+    let static_cases = vec![
+        ("r: Result[int, str] = Ok(\"bad\")", "expected 'Result[int, str]', got 'Ok[str]'"),
+        ("r: Result[int, str] = Err(123)", "expected 'Result[int, str]', got 'Err[int]'"),
+        ("x: int = Ok(1)", "expected 'int', got 'Ok[int]'"),
+        ("b: bool = is_okf(1)", "Invalid argument type for is_okf(): expected 'Result[T, E]', got 'int'."),
+        ("b: bool = is_errf(\"x\")", "Invalid argument type for is_errf(): expected 'Result[T, E]', got 'str'."),
+        ("n: int = unwrap_okf(42)", "Invalid argument type for unwrap_okf(): expected 'Result[T, E]', got 'int'."),
+        ("s: str = unwrap_errf(42)", "Invalid argument type for unwrap_errf(): expected 'Result[T, E]', got 'int'."),
+        ("r: Result[str, str] = try_readf(1)", "Invalid argument type for try_readf(): expected 'str', got 'int'."),
+        ("r: Result[int, str] = try_intf(1)", "Invalid argument type for try_intf(): expected 'str', got 'int'."),
+        ("r: Result[int, str] = Ok(1)\nx: int = unwrap_okf(r, \"bad\")", "Invalid default type for unwrap_okf(): expected 'int', got 'str'."),
+        ("r: Result[int, str] = Ok(1)\nif is_okf(r):\n    printf(unwrap_errf(r))", "narrowed to Ok[...]"),
+        ("r: Result[int, str] = Err(\"e\")\nif is_errf(r):\n    printf(unwrap_okf(r))", "narrowed to Err[...]"),
+        ("r: Result[int, str] = Err(\"e\")\nif is_okf(r):\n    printf(\"ok\")\nelse:\n    printf(unwrap_okf(r))", "narrowed to Err[...]"),
+        ("def f(r: Result[int, str]) -> int:\n    if is_okf(r):\n        return 0\n    return unwrap_okf(r)", "narrowed to Err[...]"),
+        ("x: int = unwrap_okf(Err(\"bad\"))", "Cannot call unwrap_okf() on Err[...] without a default."),
+        ("s: str = unwrap_errf(Ok(1))", "Cannot call unwrap_errf() on Ok[...]."),
+    ];
+
+    for (src, expected_msg) in static_cases {
+        let err = run_source_captured(src).expect_err("invalid Result usage must fail statically");
+        assert!(
+            err.to_string().contains(expected_msg),
+            "source `{}` produced `{}` without `{}`",
+            src,
+            err,
+            expected_msg
+        );
+    }
+
+    let runtime_ok_err = run_source_captured("r: Result[int, str] = Err(\"boom\")\nprintf(unwrap_okf(r))")
+        .expect_err("unchecked unwrap_okf on Err must raise ValueError");
+    assert_eq!(
+        runtime_ok_err.to_string(),
+        "Execution Error: ValueError: called unwrap_okf() on Err(boom)"
+    );
+
+    let runtime_err_ok = run_source_captured("r: Result[int, str] = Ok(99)\nprintf(unwrap_errf(r))")
+        .expect_err("unchecked unwrap_errf on Ok must raise ValueError");
+    assert_eq!(
+        runtime_err_ok.to_string(),
+        "Execution Error: ValueError: called unwrap_errf() on Ok(99)"
     );
 }

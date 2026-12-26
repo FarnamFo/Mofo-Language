@@ -44,7 +44,7 @@ detect_target() {
 resolve_latest_tag() {
   api_url="https://api.github.com/repos/${REPO}/releases/latest"
   tag="$(curl -fsSL "$api_url" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
-  [ -n "$tag" ] || err "Could not determine latest release tag from GitHub. Set MOFO_VERSION (e.g. 0.5.0) explicitly."
+  [ -n "$tag" ] || err "Could not determine latest release tag from GitHub. Set MOFO_VERSION (e.g. 0.6.0) explicitly."
   printf '%s' "$tag"
 }
 

@@ -10,25 +10,52 @@ use crate::shared::enums::DataType;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ExprType {
     Exact(DataType),
+    ResultOk(DataType),
+    ResultErr(DataType),
     Dynamic,
 }
 
 impl ExprType {
     fn matches_expected(&self, expected: &DataType) -> bool {
-        match (self, expected) {
-            (Self::Dynamic, _) => true,
-            (Self::Exact(DataType::None), DataType::Option(_)) => true,
-            (Self::Exact(actual), DataType::Option(inner)) => {
-                actual == expected || actual == inner.as_ref()
+        if matches!(self, Self::Exact(actual) if actual == expected) {
+            return true;
+        }
+        if let DataType::Option(inner) = expected {
+            return matches!(self, Self::Exact(DataType::None)) || self.matches_expected(inner);
+        }
+        match self {
+            Self::Dynamic => true,
+            Self::ResultOk(val_dt) => {
+                matches!(expected, DataType::Result(ok_dt, _) if val_dt == ok_dt.as_ref())
             }
-            (Self::Exact(actual), _) => actual == expected,
+            Self::ResultErr(err_dt) => {
+                matches!(expected, DataType::Result(_, exp_err) if err_dt == exp_err.as_ref())
+            }
+            Self::Exact(actual) => actual == expected,
         }
     }
 
     fn label(&self) -> String {
         match self {
             Self::Exact(dt) => dt.to_string(),
+            Self::ResultOk(dt) => format!("Ok[{}]", dt),
+            Self::ResultErr(dt) => format!("Err[{}]", dt),
             Self::Dynamic => "dynamic".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResultState {
+    ProvenOk,
+    ProvenErr,
+}
+
+impl ResultState {
+    fn negated(self) -> Self {
+        match self {
+            Self::ProvenOk => Self::ProvenErr,
+            Self::ProvenErr => Self::ProvenOk,
         }
     }
 }
@@ -96,6 +123,7 @@ impl TypeCheckerService {
 struct TypeEnv {
     globals: HashMap<String, DataType>,
     locals: Option<HashMap<String, DataType>>,
+    result_states: HashMap<String, ResultState>,
     functions: HashMap<String, FunctionSig>,
     structs: HashMap<String, StructSig>,
     struct_names: HashSet<String>,
@@ -108,6 +136,7 @@ impl TypeEnv {
         Self {
             globals: HashMap::new(),
             locals: None,
+            result_states: HashMap::new(),
             functions: HashMap::new(),
             structs: HashMap::new(),
             struct_names: HashSet::new(),
@@ -175,6 +204,7 @@ impl TypeEnv {
     }
 
     fn declare_var(&mut self, name: String, dt: DataType) {
+        self.result_states.remove(&name);
         if let Some(locs) = &mut self.locals {
             locs.insert(name, dt);
         } else {
@@ -194,16 +224,31 @@ impl TypeEnv {
         }
     }
 
-    fn snapshot_scope(&self) -> (HashMap<String, DataType>, Option<HashMap<String, DataType>>) {
-        (self.globals.clone(), self.locals.clone())
+    fn snapshot_scope(
+        &self,
+    ) -> (
+        HashMap<String, DataType>,
+        Option<HashMap<String, DataType>>,
+        HashMap<String, ResultState>,
+    ) {
+        (
+            self.globals.clone(),
+            self.locals.clone(),
+            self.result_states.clone(),
+        )
     }
 
     fn restore_scope(
         &mut self,
-        snapshot: (HashMap<String, DataType>, Option<HashMap<String, DataType>>),
+        snapshot: (
+            HashMap<String, DataType>,
+            Option<HashMap<String, DataType>>,
+            HashMap<String, ResultState>,
+        ),
     ) {
         self.globals = snapshot.0;
         self.locals = snapshot.1;
+        self.result_states = snapshot.2;
     }
 
     fn check_block(&mut self, statements: &[Spanned<ASTNode>]) -> Result<(), CompileError> {
@@ -289,6 +334,7 @@ impl TypeEnv {
                         value.span.or(stmt.span),
                     ));
                 }
+                self.result_states.remove(name);
                 Ok(())
             }
             ASTNode::IndexReassignment {
@@ -311,6 +357,12 @@ impl TypeEnv {
                         self.require_value(index, None)?;
                         self.require_value(value, None)?;
                         return Ok(());
+                    }
+                    other @ (ExprType::ResultOk(_) | ExprType::ResultErr(_)) => {
+                        return Err(CompileError::type_error(
+                            format!("'{}' object does not support item assignment.", other.label()),
+                            target.span.or(stmt.span),
+                        ));
                     }
                 };
 
@@ -486,6 +538,8 @@ impl TypeEnv {
             } => {
                 let mut cumulative_else_narrowings: Vec<String> = Vec::new();
                 let mut post_if_narrowings: Vec<String> = Vec::new();
+                let mut cumulative_else_results: Vec<(String, ResultState)> = Vec::new();
+                let mut post_if_results: Vec<(String, ResultState)> = Vec::new();
 
                 for (idx, (cond, body)) in branches.iter().enumerate() {
                     self.require_value(cond, None)?;
@@ -493,10 +547,18 @@ impl TypeEnv {
                     for v in &cumulative_else_narrowings {
                         self.narrow_var_to_inner(v);
                     }
+                    for (v, state) in &cumulative_else_results {
+                        self.result_states.insert(v.clone(), *state);
+                    }
                     let mut branch_narrowings = Vec::new();
                     collect_not_none_vars(cond, &mut branch_narrowings);
                     for v in &branch_narrowings {
                         self.narrow_var_to_inner(v);
+                    }
+                    let mut branch_results = Vec::new();
+                    collect_result_checks(cond, &mut branch_results);
+                    for (v, state) in branch_results {
+                        self.result_states.insert(v, state);
                     }
                     let res = self.check_block(body);
                     self.restore_scope(snap);
@@ -512,11 +574,25 @@ impl TypeEnv {
                             post_if_narrowings.push(is_none_var);
                         }
                     }
+                    if let Some((res_var, state)) = extract_single_result_check(cond) {
+                        let negated = state.negated();
+                        cumulative_else_results.push((res_var.clone(), negated));
+                        if idx == 0
+                            && branches.len() == 1
+                            && else_body.is_none()
+                            && block_definitely_exits(body)
+                        {
+                            post_if_results.push((res_var, negated));
+                        }
+                    }
                 }
                 if let Some(body) = else_body {
                     let snap = self.snapshot_scope();
                     for v in &cumulative_else_narrowings {
                         self.narrow_var_to_inner(v);
+                    }
+                    for (v, state) in &cumulative_else_results {
+                        self.result_states.insert(v.clone(), *state);
                     }
                     let res = self.check_block(body);
                     self.restore_scope(snap);
@@ -524,6 +600,9 @@ impl TypeEnv {
                 }
                 for v in post_if_narrowings {
                     self.narrow_var_to_inner(&v);
+                }
+                for (v, state) in post_if_results {
+                    self.result_states.insert(v, state);
                 }
                 Ok(())
             }
@@ -590,6 +669,7 @@ impl TypeEnv {
                 self.functions.insert(name.clone(), sig.clone());
 
                 let prev_locals = self.locals.take();
+                let prev_result_states = std::mem::take(&mut self.result_states);
                 let prev_fn_name = self.current_fn_name.replace(name.clone());
                 let prev_ret = self.current_return_type.replace(sig.return_type.clone());
 
@@ -653,11 +733,16 @@ impl TypeEnv {
 
                 let body_res = if contract_res.is_ok() {
                     let mut req_narrowings = Vec::new();
+                    let mut req_results = Vec::new();
                     for req in &contracts.requires {
                         collect_not_none_vars(req, &mut req_narrowings);
+                        collect_result_checks(req, &mut req_results);
                     }
                     for v in req_narrowings {
                         self.narrow_var_to_inner(&v);
+                    }
+                    for (v, state) in req_results {
+                        self.result_states.insert(v, state);
                     }
                     self.check_block(body)
                 } else {
@@ -665,6 +750,7 @@ impl TypeEnv {
                 };
 
                 self.locals = prev_locals;
+                self.result_states = prev_result_states;
                 self.current_fn_name = prev_fn_name;
                 self.current_return_type = prev_ret;
 
@@ -809,7 +895,9 @@ impl TypeEnv {
                 let target_type = self.require_value(target, None)?;
                 let expected_idx = match &target_type {
                     ExprType::Exact(DataType::Dict(k, _)) => Some(k.as_ref()),
-                    ExprType::Exact(_) => Some(&DataType::Int),
+                    ExprType::Exact(_) | ExprType::ResultOk(_) | ExprType::ResultErr(_) => {
+                        Some(&DataType::Int)
+                    }
                     ExprType::Dynamic => None,
                 };
                 let idx_type = self.require_value(index, expected_idx)?;
@@ -925,7 +1013,9 @@ impl TypeEnv {
                 }
                 Ok(Some(ExprType::Exact(DataType::Bool)))
             }
-            Expression::BuiltinCall { func, args } => self.check_builtin(*func, args, expr.span),
+            Expression::BuiltinCall { func, args } => {
+                self.check_builtin(*func, args, expected, expr.span)
+            }
             Expression::FunctionCall { name, args } => {
                 if let Some(struct_sig) = self.structs.get(name).cloned() {
                     if args.len() != struct_sig.fields.len() {
@@ -1081,9 +1171,9 @@ impl TypeEnv {
                 exp.clone()
             }
             (None, ExprType::Exact(dt)) => dt,
-            (None, ExprType::Dynamic) => {
+            (None, ExprType::Dynamic | ExprType::ResultOk(_) | ExprType::ResultErr(_)) => {
                 return Err(CompileError::type_error(
-                    "Cannot infer list element type from dynamic expression.",
+                    "Cannot infer list element type without explicit 'list[...]' annotation.",
                     items[0].span.or(span),
                 ));
             }
@@ -1161,9 +1251,9 @@ impl TypeEnv {
                 }
                 dt
             }
-            (None, ExprType::Dynamic) => {
+            (None, ExprType::Dynamic | ExprType::ResultOk(_) | ExprType::ResultErr(_)) => {
                 return Err(CompileError::type_error(
-                    "Cannot infer dict key type from dynamic expression.",
+                    "Cannot infer dict key type from dynamic or Result expression.",
                     entries[0].0.span.or(span),
                 ));
             }
@@ -1185,9 +1275,9 @@ impl TypeEnv {
                 exp.clone()
             }
             (None, ExprType::Exact(dt)) => dt,
-            (None, ExprType::Dynamic) => {
+            (None, ExprType::Dynamic | ExprType::ResultOk(_) | ExprType::ResultErr(_)) => {
                 return Err(CompileError::type_error(
-                    "Cannot infer dict value type from dynamic expression.",
+                    "Cannot infer dict value type without explicit 'dict[K, V]' annotation.",
                     entries[0].1.span.or(span),
                 ));
             }
@@ -1228,6 +1318,7 @@ impl TypeEnv {
         &mut self,
         func: BuiltinFn,
         args: &[Spanned<Expression>],
+        expected: Option<&DataType>,
         span: Option<Span>,
     ) -> Result<Option<ExprType>, CompileError> {
         if func == BuiltinFn::Appendf {
@@ -1302,6 +1393,47 @@ impl TypeEnv {
                 ));
             }
             return Ok(None);
+        }
+
+        if func == BuiltinFn::Ok || func == BuiltinFn::Err {
+            let unwrapped_expected = match expected {
+                Some(DataType::Option(inner)) => Some(inner.as_ref()),
+                other => other,
+            };
+            let exp_inner = match (func, unwrapped_expected) {
+                (BuiltinFn::Ok, Some(DataType::Result(ok_dt, _))) => Some(ok_dt.as_ref()),
+                (BuiltinFn::Err, Some(DataType::Result(_, err_dt))) => Some(err_dt.as_ref()),
+                _ => None,
+            };
+            let val_t = self.require_value(&args[0], exp_inner)?;
+            return match (unwrapped_expected, val_t) {
+                (Some(DataType::Result(ok_dt, err_dt)), actual)
+                    if (func == BuiltinFn::Ok && actual.matches_expected(ok_dt))
+                        || (func == BuiltinFn::Err && actual.matches_expected(err_dt)) =>
+                {
+                    Ok(Some(ExprType::Exact(DataType::Result(
+                        ok_dt.clone(),
+                        err_dt.clone(),
+                    ))))
+                }
+                (_, ExprType::Exact(dt)) => {
+                    let wrapped = if func == BuiltinFn::Ok {
+                        ExprType::ResultOk(dt)
+                    } else {
+                        ExprType::ResultErr(dt)
+                    };
+                    Ok(Some(wrapped))
+                }
+                (_, ExprType::Dynamic) => Ok(Some(ExprType::Dynamic)),
+                (_, other) => Err(CompileError::type_error(
+                    format!(
+                        "Invalid argument type inside {}(): got '{}'.",
+                        func.as_str(),
+                        other.label()
+                    ),
+                    args[0].span.or(span),
+                )),
+            };
         }
 
         let mut arg_types = Vec::with_capacity(args.len());
@@ -1687,7 +1819,159 @@ impl TypeEnv {
                 }
                 ExprType::Exact(DataType::Str)
             }
-            BuiltinFn::Appendf | BuiltinFn::Sortf | BuiltinFn::Writef => {
+            BuiltinFn::IsOkf | BuiltinFn::IsErrf => match &arg_types[0] {
+                ExprType::Exact(DataType::Result(_, _))
+                | ExprType::ResultOk(_)
+                | ExprType::ResultErr(_)
+                | ExprType::Dynamic => ExprType::Exact(DataType::Bool),
+                other => {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for {}(): expected 'Result[T, E]', got '{}'.",
+                            func.as_str(),
+                            other.label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+            },
+            BuiltinFn::UnwrapOkf => {
+                if args.len() == 1 {
+                    if let Expression::Variable(var_name) = &args[0].node {
+                        if self.result_states.get(var_name) == Some(&ResultState::ProvenErr) {
+                            return Err(CompileError::type_error(
+                                format!(
+                                    "Cannot call unwrap_okf() on '{}': '{}' is narrowed to Err[...] in this branch.",
+                                    var_name, var_name
+                                ),
+                                span,
+                            ));
+                        }
+                    }
+                }
+                match &arg_types[0] {
+                    ExprType::Exact(DataType::Result(ok_dt, _)) => {
+                        if let Some(default_t) = arg_types.get(1) {
+                            if !default_t.matches_expected(ok_dt) {
+                                return Err(CompileError::type_error(
+                                    format!(
+                                        "Invalid default type for unwrap_okf(): expected '{}', got '{}'.",
+                                        ok_dt,
+                                        default_t.label()
+                                    ),
+                                    args[1].span.or(span),
+                                ));
+                            }
+                        }
+                        ExprType::Exact((**ok_dt).clone())
+                    }
+                    ExprType::ResultOk(ok_dt) => {
+                        if let Some(default_t) = arg_types.get(1) {
+                            if !default_t.matches_expected(ok_dt) {
+                                return Err(CompileError::type_error(
+                                    format!(
+                                        "Invalid default type for unwrap_okf(): expected '{}', got '{}'.",
+                                        ok_dt,
+                                        default_t.label()
+                                    ),
+                                    args[1].span.or(span),
+                                ));
+                            }
+                        }
+                        ExprType::Exact(ok_dt.clone())
+                    }
+                    ExprType::ResultErr(_) => {
+                        if let Some(default_t) = arg_types.get(1) {
+                            default_t.clone()
+                        } else {
+                            return Err(CompileError::type_error(
+                                "Cannot call unwrap_okf() on Err[...] without a default.",
+                                span,
+                            ));
+                        }
+                    }
+                    ExprType::Dynamic => ExprType::Dynamic,
+                    other => {
+                        return Err(CompileError::type_error(
+                            format!(
+                                "Invalid argument type for unwrap_okf(): expected 'Result[T, E]', got '{}'.",
+                                other.label()
+                            ),
+                            args[0].span.or(span),
+                        ));
+                    }
+                }
+            }
+            BuiltinFn::UnwrapErrf => {
+                if let Expression::Variable(var_name) = &args[0].node {
+                    if self.result_states.get(var_name) == Some(&ResultState::ProvenOk) {
+                        return Err(CompileError::type_error(
+                            format!(
+                                "Cannot call unwrap_errf() on '{}': '{}' is narrowed to Ok[...] in this branch.",
+                                var_name, var_name
+                            ),
+                            span,
+                        ));
+                    }
+                }
+                match &arg_types[0] {
+                    ExprType::Exact(DataType::Result(_, err_dt)) => {
+                        ExprType::Exact((**err_dt).clone())
+                    }
+                    ExprType::ResultErr(err_dt) => ExprType::Exact(err_dt.clone()),
+                    ExprType::ResultOk(_) => {
+                        return Err(CompileError::type_error(
+                            "Cannot call unwrap_errf() on Ok[...].",
+                            span,
+                        ));
+                    }
+                    ExprType::Dynamic => ExprType::Dynamic,
+                    other => {
+                        return Err(CompileError::type_error(
+                            format!(
+                                "Invalid argument type for unwrap_errf(): expected 'Result[T, E]', got '{}'.",
+                                other.label()
+                            ),
+                            args[0].span.or(span),
+                        ));
+                    }
+                }
+            }
+            BuiltinFn::TryReadf => {
+                if !arg_types[0].matches_expected(&DataType::Str) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for try_readf(): expected 'str', got '{}'.",
+                            arg_types[0].label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+                ExprType::Exact(DataType::Result(
+                    Box::new(DataType::Str),
+                    Box::new(DataType::Str),
+                ))
+            }
+            BuiltinFn::TryIntf => {
+                if !arg_types[0].matches_expected(&DataType::Str) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for try_intf(): expected 'str', got '{}'.",
+                            arg_types[0].label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+                ExprType::Exact(DataType::Result(
+                    Box::new(DataType::Int),
+                    Box::new(DataType::Str),
+                ))
+            }
+            BuiltinFn::Appendf
+            | BuiltinFn::Sortf
+            | BuiltinFn::Writef
+            | BuiltinFn::Ok
+            | BuiltinFn::Err => {
                 unreachable!("handled above")
             }
         };
@@ -1753,6 +2037,15 @@ fn check_binary_types(
                 span,
             ))
         }
+        (l, r) => Err(CompileError::type_error(
+            format!(
+                "Unsupported operand type(s) for '{}': '{}' and '{}'.",
+                binary_op_symbol(op),
+                l.label(),
+                r.label()
+            ),
+            span,
+        )),
     }
 }
 
@@ -1775,14 +2068,17 @@ fn check_compare_types(
                     ))
                 }
             }
-            (ExprType::Exact(l), ExprType::Exact(DataType::List(inner))) => {
-                if l == inner.as_ref() || (is_numeric(l) && is_numeric(inner)) {
+            (lhs_t, ExprType::Exact(DataType::List(inner))) => {
+                if lhs_t.matches_expected(inner)
+                    || matches!(lhs_t, ExprType::Exact(l) if is_numeric(l) && is_numeric(inner))
+                {
                     Ok(())
                 } else {
                     Err(CompileError::type_error(
                         format!(
                             "Cannot check '{}' membership in 'list[{}]'.",
-                            l, inner
+                            lhs_t.label(),
+                            inner
                         ),
                         span,
                     ))
@@ -1803,6 +2099,13 @@ fn check_compare_types(
             }
             (_, ExprType::Exact(r)) => Err(CompileError::type_error(
                 format!("Argument of type '{}' is not iterable for 'in'.", r),
+                span,
+            )),
+            (_, r) => Err(CompileError::type_error(
+                format!(
+                    "Argument of type '{}' is not iterable for 'in'.",
+                    r.label()
+                ),
                 span,
             )),
         };
@@ -1832,6 +2135,15 @@ fn check_compare_types(
                 ))
             }
         }
+        (l, r) => Err(CompileError::type_error(
+            format!(
+                "Unsupported operand type(s) for '{}': '{}' and '{}'.",
+                compare_op_symbol(op),
+                l.label(),
+                r.label()
+            ),
+            span,
+        )),
     }
 }
 
@@ -1927,6 +2239,56 @@ fn extract_is_none_var(expr: &Spanned<Expression>) -> Option<String> {
         }
     }
     None
+}
+
+fn extract_single_result_check(expr: &Spanned<Expression>) -> Option<(String, ResultState)> {
+    match &expr.node {
+        Expression::BuiltinCall {
+            func: BuiltinFn::IsOkf,
+            args,
+        } => {
+            if let [arg] = args.as_slice() {
+                if let Expression::Variable(name) = &arg.node {
+                    return Some((name.clone(), ResultState::ProvenOk));
+                }
+            }
+            None
+        }
+        Expression::BuiltinCall {
+            func: BuiltinFn::IsErrf,
+            args,
+        } => {
+            if let [arg] = args.as_slice() {
+                if let Expression::Variable(name) = &arg.node {
+                    return Some((name.clone(), ResultState::ProvenErr));
+                }
+            }
+            None
+        }
+        Expression::Unary {
+            op: UnaryOp::Not,
+            operand,
+        } => extract_single_result_check(operand).map(|(n, s)| (n, s.negated())),
+        _ => None,
+    }
+}
+
+fn collect_result_checks(expr: &Spanned<Expression>, out: &mut Vec<(String, ResultState)>) {
+    match &expr.node {
+        Expression::Binary {
+            op: BinaryOp::And,
+            left,
+            right,
+        } => {
+            collect_result_checks(left, out);
+            collect_result_checks(right, out);
+        }
+        _ => {
+            if let Some(pair) = extract_single_result_check(expr) {
+                out.push(pair);
+            }
+        }
+    }
 }
 
 fn binary_op_symbol(op: BinaryOp) -> &'static str {

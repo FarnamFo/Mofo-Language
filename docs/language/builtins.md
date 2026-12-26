@@ -138,6 +138,21 @@ Returns `True` if a path exists on the configured filesystem port, `False` other
 ### `readf(path) -> str`
 Reads UTF-8 text from `path: str`. Raises `IoError` if the file cannot be read.
 
+### `try_readf(path) -> Result[str, str]`
+Non-throwing file read returning `Ok(contents)` on success or `Err(message)` on I/O failure.
+
+### `try_intf(s) -> Result[int, str]`
+Non-throwing integer parse returning `Ok(n)` on success or `Err(message)` on invalid integer input.
+
+### `Ok(val)` / `Err(err)`
+Constructs `Result[T, E]` values (`Ok` for success `T`, `Err` for error `E`).
+
+### `is_okf(r) -> bool` / `is_errf(r) -> bool`
+Tests whether `r: Result[T, E]` is `Ok(...)` or `Err(...)`. Also narrows `r` flow-sensitively in `if`/`else`/guards/contracts.
+
+### `unwrap_okf(r[, default]) -> T` / `unwrap_errf(r) -> E`
+Extracts the `Ok` or `Err` payload from `Result[T, E]`. `unwrap_okf` accepts an optional fallback `default: T` when `Err`; otherwise contradictory/wrong-variant unwraps raise `ValueError` (and statically proven contradictions fail `mofo check`).
+
 ### `writef(path, content)` *(statement)*
 Writes `content: str` to `path: str`, creating or overwriting the file. Raises `IoError` if writing fails.
 

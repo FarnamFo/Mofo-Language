@@ -1,6 +1,6 @@
 # AGENTS.md — Mofo Language Guide for AI Agents
 
-This file is the canonical reference for AI coding agents writing `.mofo` programs or working on the Mofo Language compiler/runtime repository (`v0.5.0`).
+This file is the canonical reference for AI coding agents writing `.mofo` programs or working on the Mofo Language compiler/runtime repository (`v0.6.0`).
 
 ---
 
@@ -17,6 +17,7 @@ Mofo is a **statically typed**, **Python-inspired**, **indentation-scoped** inte
 - `list[T]` — homogeneous mutable list (`list[int]`, `list[str]`, `list[float]`, `list[bool]`, nested `list[list[int]]`)
 - `dict[K, V]` — insertion-ordered homogeneous mutable dictionary (`K` in `str | int | bool`, e.g., `dict[str, int]`, `dict[str, list[int]]`)
 - `Option[T]` — explicit nullable wrapper accepting `None` or `T` (`Option[int]`, `Option[str]`); `TypeCheckerService` rejects using `Option[T]` as `T` unless narrowed (`if x != None:`, early-exit guard `if x == None: return`, `requires x != None`) or unwrapped via `unwrapf`
+- `Result[T, E]` — checked error-handling wrapper (`Ok(val)` / `Err(err)`); inspect with `is_okf(r)` / `is_errf(r)` (with flow-sensitive narrowing in `if`/`else`/early-exit guards/`requires`) and extract via `unwrap_okf(r[, default])` / `unwrap_errf(r)`
 - `struct Name:` — top-level typed data record with fields (`field: T`), optional `requires` invariants checked at construction (`Name(...)`) and field mutation (`p.field = v`)
 
 > **Important:** Empty literals `[]` and `{}` require an explicit typed target (`xs: list[int] = []`, `d: dict[str, int] = {}`, or typed return/parameter); untyped `printf([])` or `printf({})` fails static type checking.
@@ -102,12 +103,17 @@ Contract rules:
 | `envf(name) -> Option[str]` | Looks up environment variable (`None` if unset) |
 | `existsf(path) -> bool` | Checks whether `path` exists |
 | `readf(path) -> str` | Reads UTF-8 file contents (raises `IoError` on failure) |
+| `try_readf(path) -> Result[str, str]` | Non-throwing file read returning `Ok(text)` or `Err(msg)` |
+| `try_intf(s) -> Result[int, str]` | Non-throwing integer parse returning `Ok(n)` or `Err(msg)` |
+| `Ok(val)` / `Err(err)` | Constructs `Result[T, E]` success or error variants |
+| `is_okf(r)` / `is_errf(r) -> bool` | Checks whether `Result[T, E]` is `Ok` or `Err` (narrows branch state) |
+| `unwrap_okf(r[, def])` / `unwrap_errf(r)` | Extracts inner `Ok` value or `Err` error (`def` fallback optional for `unwrap_okf`) |
 | `writef(path, content)` | Writes UTF-8 `content` to `path` in place (statement) |
 | `rangef(stop \| start, stop[, step])` | Integer range iterator in `for ... in rangef(...)` |
 
 ### Common Python Pitfalls to Avoid (Unsupported in Mofo)
 - Do **NOT** omit `: type` on initial variable declarations (`x = 1` fails to parse).
-- Do **NOT** use Python names without `f`: use `printf`, `inputf`, `typef`, `intf`, `floatf`, `strf`, `boolf`, `absf`, `powf`, `minf`, `maxf`, `lenf`, `keysf`, `valuesf`, `getf`, `unwrapf`, `appendf`, `popf`, `sortf`, `splitf`, `joinf`, `trimf`, `formatf`, `replacef`, `upperf`, `lowerf`, `argsf`, `envf`, `existsf`, `readf`, `writef`, `rangef`, and `assertf(...)`.
+- Do **NOT** use Python names without `f`: use `printf`, `inputf`, `typef`, `intf`, `floatf`, `strf`, `boolf`, `absf`, `powf`, `minf`, `maxf`, `lenf`, `keysf`, `valuesf`, `getf`, `unwrapf`, `appendf`, `popf`, `sortf`, `splitf`, `joinf`, `trimf`, `formatf`, `replacef`, `upperf`, `lowerf`, `argsf`, `envf`, `existsf`, `readf`, `try_readf`, `try_intf`, `is_okf`, `is_errf`, `unwrap_okf`, `unwrap_errf`, `writef`, `rangef`, and `assertf(...)`.
 - Do **NOT** use bare `assert cond` — always write `assertf(cond)` or `assertf(cond, "msg")`.
 - Do **NOT** call methods like `items.append(x)` — use `appendf(items, x)`.
 - Do **NOT** use tabs for indentation — use 4 spaces per block.

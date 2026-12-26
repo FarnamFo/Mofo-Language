@@ -81,6 +81,14 @@ pub enum BuiltinFn {
     Existsf,
     Readf,
     Writef,
+    Ok,
+    Err,
+    IsOkf,
+    IsErrf,
+    UnwrapOkf,
+    UnwrapErrf,
+    TryReadf,
+    TryIntf,
 }
 
 impl BuiltinFn {
@@ -117,6 +125,14 @@ impl BuiltinFn {
             "existsf" => Some(Self::Existsf),
             "readf" => Some(Self::Readf),
             "writef" => Some(Self::Writef),
+            "Ok" => Some(Self::Ok),
+            "Err" => Some(Self::Err),
+            "is_okf" => Some(Self::IsOkf),
+            "is_errf" => Some(Self::IsErrf),
+            "unwrap_okf" => Some(Self::UnwrapOkf),
+            "unwrap_errf" => Some(Self::UnwrapErrf),
+            "try_readf" => Some(Self::TryReadf),
+            "try_intf" => Some(Self::TryIntf),
             _ => None,
         }
     }
@@ -153,6 +169,14 @@ impl BuiltinFn {
             Self::Existsf => "existsf",
             Self::Readf => "readf",
             Self::Writef => "writef",
+            Self::Ok => "Ok",
+            Self::Err => "Err",
+            Self::IsOkf => "is_okf",
+            Self::IsErrf => "is_errf",
+            Self::UnwrapOkf => "unwrap_okf",
+            Self::UnwrapErrf => "unwrap_errf",
+            Self::TryReadf => "try_readf",
+            Self::TryIntf => "try_intf",
         }
     }
 }

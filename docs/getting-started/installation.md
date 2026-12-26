@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/MohmdFo/Mofo-Language/main/scripts/
 To pin a specific version or custom target directory:
 
 ```bash
-MOFO_VERSION=0.5.0 MOFO_INSTALL_DIR="$HOME/.local/bin" \
+MOFO_VERSION=0.6.0 MOFO_INSTALL_DIR="$HOME/.local/bin" \
   curl -fsSL https://raw.githubusercontent.com/MohmdFo/Mofo-Language/main/scripts/install.sh | sh
 ```
 
@@ -29,7 +29,7 @@ brew install MohmdFo/mofo/mofo
 Download `mofo_<version>_amd64.deb` from [Releases](https://github.com/MohmdFo/Mofo-Language/releases):
 
 ```bash
-sudo dpkg -i mofo_0.5.0_amd64.deb
+sudo dpkg -i mofo_0.6.0_amd64.deb
 ```
 
 ## Windows (Installer or `.zip`)
@@ -56,7 +56,7 @@ mofo --version
 Expected output:
 
 ```text
-Mofo Language 0.5.0
+Mofo Language 0.6.0
 ```
 
 ## VS Code Extension (Syntax Highlighting & File Icons)
@@ -64,7 +64,7 @@ Mofo Language 0.5.0
 The VS Code extension in `editors/vscode/` provides TextMate syntax highlighting for `.mofo` files and the **Mofo File Icons** theme:
 
 ```bash
-code --install-extension mofo-language-0.5.0.vsix
+code --install-extension mofo-language-0.6.0.vsix
 ```
 
 Select **Mofo File Icons** via **Preferences: File Icon Theme** in VS Code to show the Mofo logo beside `.mofo` files in the Explorer sidebar.

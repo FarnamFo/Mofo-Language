@@ -9,7 +9,7 @@
 | `mofo check <file.mofo>` | Lex, parse, and statically type-check without execution | `0` / `1` |
 | `mofo test [path]` | Discover and run `def test_*():` functions in isolation | `0` / `1` |
 | `mofo --json <cmd>` | Output single-line structured JSON diagnostics/results | `0` / `1` |
-| `mofo --version`, `-V` | Print `Mofo Language 0.5.0` | `0` |
+| `mofo --version`, `-V` | Print `Mofo Language 0.6.0` | `0` |
 | `mofo --help`, `-h` | Print CLI usage summary | `0` |
 
 ## Static Checking Without Execution (`mofo check`)

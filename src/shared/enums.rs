@@ -14,6 +14,7 @@ pub enum DataType {
     List(Box<DataType>),
     Dict(Box<DataType>, Box<DataType>),
     Option(Box<DataType>),
+    Result(Box<DataType>, Box<DataType>),
     Struct(String),
 }
 
@@ -63,6 +64,13 @@ impl DataType {
                     }
                     return Ok(Self::Option(Box::new(inner)));
                 }
+                if let Some(rest) = other.strip_prefix("Result[").and_then(|r| r.strip_suffix(']')) {
+                    if let Some((raw_ok, raw_err)) = split_top_level_comma(rest) {
+                        let ok_type = Self::from_str_with_structs(raw_ok, known_structs)?;
+                        let err_type = Self::from_str_with_structs(raw_err, known_structs)?;
+                        return Ok(Self::Result(Box::new(ok_type), Box::new(err_type)));
+                    }
+                }
                 Err(format!("Unsupported type '{}'.", other))
             }
         }
@@ -80,6 +88,7 @@ impl DataType {
             Self::List(inner) => format!("list[{}]", inner),
             Self::Dict(k, v) => format!("dict[{}, {}]", k, v),
             Self::Option(inner) => format!("Option[{}]", inner),
+            Self::Result(ok, err) => format!("Result[{}, {}]", ok, err),
             Self::Struct(name) => name.clone(),
         }
     }
@@ -97,6 +106,7 @@ impl fmt::Display for DataType {
             Self::List(inner) => write!(f, "list[{}]", inner),
             Self::Dict(k, v) => write!(f, "dict[{}, {}]", k, v),
             Self::Option(inner) => write!(f, "Option[{}]", inner),
+            Self::Result(ok, err) => write!(f, "Result[{}, {}]", ok, err),
             Self::Struct(name) => f.write_str(name),
         }
     }

@@ -6,7 +6,7 @@ use crate::runtime::domain::entities::instruction::{
     RuntimeParam, RuntimeUnaryOp,
 };
 use crate::runtime::domain::entities::variable::{
-    DictData, DictKey, ListData, StructData, Value, VariableRecord,
+    DictData, DictKey, ListData, ResultData, StructData, Value, VariableRecord,
 };
 use crate::runtime::domain::enums::ExecutionStatus;
 use crate::runtime::domain::exceptions::runtime_error::RuntimeError;
@@ -1458,6 +1458,121 @@ impl ExecutionService {
                 self.fs.write_file(path, content)?;
                 return Ok(None);
             }
+            RuntimeBuiltin::Ok => Value::Result(ResultData::Ok {
+                value: Box::new(args[0].clone()),
+                ok_type: None,
+                err_type: None,
+            }),
+            RuntimeBuiltin::Err => Value::Result(ResultData::Err {
+                error: Box::new(args[0].clone()),
+                ok_type: None,
+                err_type: None,
+            }),
+            RuntimeBuiltin::IsOkf => {
+                let Value::Result(res) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "is_okf",
+                        expected: "Result[T, E]",
+                        actual: args[0].data_type(),
+                    });
+                };
+                Value::Bool(matches!(res, ResultData::Ok { .. }))
+            }
+            RuntimeBuiltin::IsErrf => {
+                let Value::Result(res) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "is_errf",
+                        expected: "Result[T, E]",
+                        actual: args[0].data_type(),
+                    });
+                };
+                Value::Bool(matches!(res, ResultData::Err { .. }))
+            }
+            RuntimeBuiltin::UnwrapOkf => {
+                let Value::Result(res) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "unwrap_okf",
+                        expected: "Result[T, E]",
+                        actual: args[0].data_type(),
+                    });
+                };
+                match (res, args.get(1)) {
+                    (ResultData::Ok { value, .. }, _) => (**value).clone(),
+                    (ResultData::Err { .. }, Some(default_val)) => default_val.clone(),
+                    (ResultData::Err { error, .. }, None) => {
+                        return Err(RuntimeError::ValueError(format!(
+                            "called unwrap_okf() on Err({})",
+                            error
+                        )));
+                    }
+                }
+            }
+            RuntimeBuiltin::UnwrapErrf => {
+                let Value::Result(res) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "unwrap_errf",
+                        expected: "Result[T, E]",
+                        actual: args[0].data_type(),
+                    });
+                };
+                match res {
+                    ResultData::Err { error, .. } => (**error).clone(),
+                    ResultData::Ok { value, .. } => {
+                        return Err(RuntimeError::ValueError(format!(
+                            "called unwrap_errf() on Ok({})",
+                            value
+                        )));
+                    }
+                }
+            }
+            RuntimeBuiltin::TryReadf => {
+                let Value::Str(path) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "try_readf",
+                        expected: "str",
+                        actual: args[0].data_type(),
+                    });
+                };
+                match self.fs.read_file(path) {
+                    Ok(content) => Value::Result(ResultData::Ok {
+                        value: Box::new(Value::Str(content)),
+                        ok_type: Some(DataType::Str),
+                        err_type: Some(DataType::Str),
+                    }),
+                    Err(err) => {
+                        let msg = match err {
+                            RuntimeError::IoError(m) => m,
+                            other => other.to_string(),
+                        };
+                        Value::Result(ResultData::Err {
+                            error: Box::new(Value::Str(msg)),
+                            ok_type: Some(DataType::Str),
+                            err_type: Some(DataType::Str),
+                        })
+                    }
+                }
+            }
+            RuntimeBuiltin::TryIntf => {
+                let Value::Str(s) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "try_intf",
+                        expected: "str",
+                        actual: args[0].data_type(),
+                    });
+                };
+                match s.trim().parse::<i64>() {
+                    Ok(n) => Value::Result(ResultData::Ok {
+                        value: Box::new(Value::Int(n)),
+                        ok_type: Some(DataType::Int),
+                        err_type: Some(DataType::Str),
+                    }),
+                    Err(_) => Value::Result(ResultData::Err {
+                        error: Box::new(Value::Str(format!("Invalid int literal '{}'.", s))),
+                        ok_type: Some(DataType::Int),
+                        err_type: Some(DataType::Str),
+                    }),
+                }
+            }
         };
 
         Ok(Some(result))
@@ -1615,6 +1730,14 @@ fn builtin_name(func: RuntimeBuiltin) -> &'static str {
         RuntimeBuiltin::Existsf => "existsf",
         RuntimeBuiltin::Readf => "readf",
         RuntimeBuiltin::Writef => "writef",
+        RuntimeBuiltin::Ok => "Ok",
+        RuntimeBuiltin::Err => "Err",
+        RuntimeBuiltin::IsOkf => "is_okf",
+        RuntimeBuiltin::IsErrf => "is_errf",
+        RuntimeBuiltin::UnwrapOkf => "unwrap_okf",
+        RuntimeBuiltin::UnwrapErrf => "unwrap_errf",
+        RuntimeBuiltin::TryReadf => "try_readf",
+        RuntimeBuiltin::TryIntf => "try_intf",
     }
 }
 
