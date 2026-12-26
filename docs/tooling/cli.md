@@ -5,7 +5,7 @@
 | Command | Purpose | Exit Code |
 | --- | --- | --- |
 | `mofo` | Start the interactive REPL | `0` |
-| `mofo <file.mofo>` | Compile, type-check, and execute a `.mofo` file | `0` / `1` |
+| `mofo <file.mofo> [args...]` | Compile, type-check, and execute a `.mofo` file with optional script `argsf()` | `0` / `1` |
 | `mofo check <file.mofo>` | Lex, parse, and statically type-check without execution | `0` / `1` |
 | `mofo test [path]` | Discover and run `def test_*():` functions in isolation | `0` / `1` |
 | `mofo --json <cmd>` | Output single-line structured JSON diagnostics/results | `0` / `1` |

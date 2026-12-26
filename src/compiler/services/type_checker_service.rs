@@ -1280,6 +1280,30 @@ impl TypeEnv {
             return Ok(None);
         }
 
+        if func == BuiltinFn::Writef {
+            let path_t = self.require_value(&args[0], Some(&DataType::Str))?;
+            if !path_t.matches_expected(&DataType::Str) {
+                return Err(CompileError::type_error(
+                    format!(
+                        "Invalid argument type for writef(): expected 'str', got '{}'.",
+                        path_t.label()
+                    ),
+                    args[0].span.or(span),
+                ));
+            }
+            let content_t = self.require_value(&args[1], Some(&DataType::Str))?;
+            if !content_t.matches_expected(&DataType::Str) {
+                return Err(CompileError::type_error(
+                    format!(
+                        "Invalid argument type for writef(): expected 'str', got '{}'.",
+                        content_t.label()
+                    ),
+                    args[1].span.or(span),
+                ));
+            }
+            return Ok(None);
+        }
+
         let mut arg_types = Vec::with_capacity(args.len());
         for arg in args {
             arg_types.push(self.require_value(arg, None)?);
@@ -1626,7 +1650,46 @@ impl TypeEnv {
                 }
                 ExprType::Exact(DataType::Str)
             }
-            BuiltinFn::Appendf | BuiltinFn::Sortf => unreachable!("handled above"),
+            BuiltinFn::Argsf => ExprType::Exact(DataType::List(Box::new(DataType::Str))),
+            BuiltinFn::Envf => {
+                if !arg_types[0].matches_expected(&DataType::Str) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for envf(): expected 'str', got '{}'.",
+                            arg_types[0].label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+                ExprType::Exact(DataType::Option(Box::new(DataType::Str)))
+            }
+            BuiltinFn::Existsf => {
+                if !arg_types[0].matches_expected(&DataType::Str) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for existsf(): expected 'str', got '{}'.",
+                            arg_types[0].label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+                ExprType::Exact(DataType::Bool)
+            }
+            BuiltinFn::Readf => {
+                if !arg_types[0].matches_expected(&DataType::Str) {
+                    return Err(CompileError::type_error(
+                        format!(
+                            "Invalid argument type for readf(): expected 'str', got '{}'.",
+                            arg_types[0].label()
+                        ),
+                        args[0].span.or(span),
+                    ));
+                }
+                ExprType::Exact(DataType::Str)
+            }
+            BuiltinFn::Appendf | BuiltinFn::Sortf | BuiltinFn::Writef => {
+                unreachable!("handled above")
+            }
         };
 
         Ok(Some(result))

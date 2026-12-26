@@ -2300,3 +2300,177 @@ printf(lowerf(\"Abc!\"))";
         "Execution Error: ValueError: formatf() template expects 2 argument(s), got 1."
     );
 }
+
+#[test]
+fn test_env_args_and_file_io_in_memory_ports() {
+    use mofo_language::runtime::adapters::memory::env_provider::InMemoryEnvProvider;
+    use mofo_language::runtime::adapters::memory::file_system::InMemoryFileSystem;
+    use mofo_language::runtime::adapters::wiring::build_execution_service::build_buffered_execution_service_with_env_fs;
+
+    let mut files = HashMap::new();
+    files.insert("seed.txt".to_string(), "initial data".to_string());
+    let fs = InMemoryFileSystem::from_files(files);
+
+    let mut vars = HashMap::new();
+    vars.insert("MOFO_MODE".to_string(), "sandbox".to_string());
+    let env = InMemoryEnvProvider::new(vec!["--flag".to_string(), "val".to_string()], vars);
+
+    let source = "\
+args: list[str] = argsf()
+printf(joinf(\",\", args))
+mode: Option[str] = envf(\"MOFO_MODE\")
+missing_env: Option[str] = envf(\"DOES_NOT_EXIST\")
+printf(unwrapf(mode, \"none\"))
+printf(unwrapf(missing_env, \"fallback\"))
+printf(existsf(\"seed.txt\"))
+printf(existsf(\"out.txt\"))
+writef(\"out.txt\", formatf(\"{}:{}\", readf(\"seed.txt\"), lenf(args)))
+printf(existsf(\"out.txt\"))
+printf(readf(\"out.txt\"))";
+
+    let mut vfs = HashMap::new();
+    vfs.insert("main.mofo".to_string(), source.to_string());
+    let compile_service = build_in_memory_compile_service(vfs);
+    let compiled = compile_service
+        .compile_file(CompileFileRequest {
+            path: "main.mofo".to_string(),
+        })
+        .expect("env/fs test source should compile");
+
+    let instructions = program_to_instructions(compiled.program);
+    let (mut exec, buffer, fs_handle) =
+        build_buffered_execution_service_with_env_fs(Vec::new(), fs, env);
+    let report = exec
+        .execute_program(ExecuteProgramRequest { instructions })
+        .expect("in-memory port execution should succeed");
+
+    assert_eq!(report.status, ExecutionStatus::Completed);
+    assert_eq!(
+        buffer.lines(),
+        vec![
+            "--flag,val",
+            "sandbox",
+            "fallback",
+            "True",
+            "False",
+            "True",
+            "initial data:2",
+        ]
+    );
+    assert_eq!(
+        fs_handle.read_stored("out.txt").as_deref(),
+        Some("initial data:2")
+    );
+
+    let mut err_files = HashMap::new();
+    err_files.insert("missing.mofo".to_string(), "printf(readf(\"nope.txt\"))".to_string());
+    let compile_err = build_in_memory_compile_service(err_files)
+        .compile_file(CompileFileRequest {
+            path: "missing.mofo".to_string(),
+        })
+        .expect("valid syntax");
+    let (mut exec_err, _, _) = build_buffered_execution_service_with_env_fs(
+        Vec::new(),
+        InMemoryFileSystem::new(),
+        InMemoryEnvProvider::new(Vec::new(), HashMap::new()),
+    );
+    let runtime_err = exec_err
+        .execute_program(ExecuteProgramRequest {
+            instructions: program_to_instructions(compile_err.program),
+        })
+        .expect_err("reading missing file must yield IoError");
+    assert!(matches!(runtime_err, RuntimeError::IoError(_)));
+}
+
+#[test]
+fn test_env_args_and_file_io_static_errors() {
+    let cases = vec![
+        ("argsf(1)", "argsf() expected 0 argument(s), got 1."),
+        ("e: Option[str] = envf(1)", "Invalid argument type for envf(): expected 'str', got 'int'."),
+        ("b: bool = existsf(1)", "Invalid argument type for existsf(): expected 'str', got 'int'."),
+        ("s: str = readf(1)", "Invalid argument type for readf(): expected 'str', got 'int'."),
+        ("writef(1, \"x\")", "Invalid argument type for writef(): expected 'str', got 'int'."),
+        ("writef(\"a\", 1)", "Invalid argument type for writef(): expected 'str', got 'int'."),
+        ("x: str = writef(\"a\", \"b\")", "Function 'writef()' does not return a value."),
+    ];
+    for (src, expected_msg) in cases {
+        let err = run_source_captured(src).expect_err("invalid call must fail static typecheck");
+        assert!(
+            err.to_string().contains(expected_msg),
+            "source `{}` produced `{}` without `{}`",
+            src,
+            err,
+            expected_msg
+        );
+    }
+}
+
+#[test]
+fn test_cli_args_env_and_file_io_end_to_end() {
+    let dir = TempTestDir::new("cli_io_env_args");
+    let data_path = dir.path.join("note.txt");
+    let data_str = data_path.to_str().expect("utf8 path").replace('\\', "\\\\");
+
+    let script = format!(
+        "\
+args: list[str] = argsf()
+env_val: str = unwrapf(envf(\"MOFO_TEST_TOKEN\"), \"unset\")
+path: str = \"{}\"
+writef(path, formatf(\"{{}}|{{}}\", joinf(\":\", args), env_val))
+printf(existsf(path))
+printf(readf(path))",
+        data_str
+    );
+    let script_path = dir.write("io_demo.mofo", &script);
+    let test_script = format!(
+        "\
+def test_sandbox_isolation():
+    assertf(lenf(argsf()) == 0)
+    assertf(envf(\"MOFO_TEST_TOKEN\") == None)
+    assertf(not existsf(\"{}\"))",
+        data_str
+    );
+    let test_script_path = dir.write("test_isolation.mofo", &test_script);
+    let script_arg0 = script_path.to_str().expect("utf8 path").to_string();
+
+    let bin = env!("CARGO_BIN_EXE_mofo");
+    let json_run = Command::new(bin)
+        .env("MOFO_TEST_TOKEN", "ok_env")
+        .arg("--json")
+        .arg(&script_path)
+        .arg("alpha")
+        .arg("beta")
+        .output()
+        .expect("run mofo --json with script args");
+    assert!(
+        json_run.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&json_run.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&json_run.stdout);
+    let expected_payload = format!("{}:alpha:beta|ok_env", script_arg0);
+    let expected_json = format!("\"output\":[\"True\",\"{}\"]", escape_json(&expected_payload));
+    assert!(
+        stdout.contains(&expected_json),
+        "unexpected json output: {}",
+        stdout
+    );
+    assert_eq!(
+        std::fs::read_to_string(&data_path).expect("written file exists"),
+        expected_payload
+    );
+
+    let test_run = Command::new(bin)
+        .env("MOFO_TEST_TOKEN", "ok_env")
+        .arg("--json")
+        .arg("test")
+        .arg(&test_script_path)
+        .output()
+        .expect("run mofo --json test");
+    assert!(
+        test_run.status.success(),
+        "mofo test isolation failed: stdout={}, stderr={}",
+        String::from_utf8_lossy(&test_run.stdout),
+        String::from_utf8_lossy(&test_run.stderr)
+    );
+}

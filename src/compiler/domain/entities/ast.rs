@@ -76,6 +76,11 @@ pub enum BuiltinFn {
     Replacef,
     Upperf,
     Lowerf,
+    Argsf,
+    Envf,
+    Existsf,
+    Readf,
+    Writef,
 }
 
 impl BuiltinFn {
@@ -107,6 +112,11 @@ impl BuiltinFn {
             "replacef" => Some(Self::Replacef),
             "upperf" => Some(Self::Upperf),
             "lowerf" => Some(Self::Lowerf),
+            "argsf" => Some(Self::Argsf),
+            "envf" => Some(Self::Envf),
+            "existsf" => Some(Self::Existsf),
+            "readf" => Some(Self::Readf),
+            "writef" => Some(Self::Writef),
             _ => None,
         }
     }
@@ -138,6 +148,11 @@ impl BuiltinFn {
             Self::Replacef => "replacef",
             Self::Upperf => "upperf",
             Self::Lowerf => "lowerf",
+            Self::Argsf => "argsf",
+            Self::Envf => "envf",
+            Self::Existsf => "existsf",
+            Self::Readf => "readf",
+            Self::Writef => "writef",
         }
     }
 }

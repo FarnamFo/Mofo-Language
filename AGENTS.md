@@ -98,11 +98,16 @@ Contract rules:
 | `formatf(tmpl, ...args) -> str` | Positional `{}` template formatting (`{{`/`}}` for literal braces) |
 | `replacef(s, old, new) -> str` | Replaces occurrences of `old` with `new` in `s` |
 | `upperf(s) -> str` / `lowerf(s) -> str` | Uppercase / lowercase conversion of `s` |
+| `argsf() -> list[str]` | Script CLI arguments (`[script_path, ...args]`; empty in `mofo test`) |
+| `envf(name) -> Option[str]` | Looks up environment variable (`None` if unset) |
+| `existsf(path) -> bool` | Checks whether `path` exists |
+| `readf(path) -> str` | Reads UTF-8 file contents (raises `IoError` on failure) |
+| `writef(path, content)` | Writes UTF-8 `content` to `path` in place (statement) |
 | `rangef(stop \| start, stop[, step])` | Integer range iterator in `for ... in rangef(...)` |
 
 ### Common Python Pitfalls to Avoid (Unsupported in Mofo)
 - Do **NOT** omit `: type` on initial variable declarations (`x = 1` fails to parse).
-- Do **NOT** use Python names without `f`: use `printf`, `inputf`, `typef`, `intf`, `floatf`, `strf`, `boolf`, `absf`, `powf`, `minf`, `maxf`, `lenf`, `keysf`, `valuesf`, `getf`, `unwrapf`, `appendf`, `popf`, `sortf`, `splitf`, `joinf`, `trimf`, `formatf`, `replacef`, `upperf`, `lowerf`, `rangef`, and `assertf(...)`.
+- Do **NOT** use Python names without `f`: use `printf`, `inputf`, `typef`, `intf`, `floatf`, `strf`, `boolf`, `absf`, `powf`, `minf`, `maxf`, `lenf`, `keysf`, `valuesf`, `getf`, `unwrapf`, `appendf`, `popf`, `sortf`, `splitf`, `joinf`, `trimf`, `formatf`, `replacef`, `upperf`, `lowerf`, `argsf`, `envf`, `existsf`, `readf`, `writef`, `rangef`, and `assertf(...)`.
 - Do **NOT** use bare `assert cond` — always write `assertf(cond)` or `assertf(cond, "msg")`.
 - Do **NOT** call methods like `items.append(x)` — use `appendf(items, x)`.
 - Do **NOT** use tabs for indentation — use 4 spaces per block.

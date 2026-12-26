@@ -65,7 +65,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.mofo",
-          "match": "\\b(printf|inputf|typef|intf|floatf|strf|boolf|absf|powf|minf|maxf|rangef|assertf|lenf|keysf|valuesf|getf|unwrapf|appendf|popf|sortf|splitf|joinf|trimf|formatf|replacef|upperf|lowerf)\\b(?=\\s*\\()"
+          "match": "\\b(printf|inputf|typef|intf|floatf|strf|boolf|absf|powf|minf|maxf|rangef|assertf|lenf|keysf|valuesf|getf|unwrapf|appendf|popf|sortf|splitf|joinf|trimf|formatf|replacef|upperf|lowerf|argsf|envf|existsf|readf|writef)\\b(?=\\s*\\()"
         },
         {
           "name": "entity.name.function.mofo",

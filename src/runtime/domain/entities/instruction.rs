@@ -61,6 +61,11 @@ pub enum RuntimeBuiltin {
     Replacef,
     Upperf,
     Lowerf,
+    Argsf,
+    Envf,
+    Existsf,
+    Readf,
+    Writef,
 }
 
 /// Typed parameter in a runtime function definition.

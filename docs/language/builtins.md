@@ -121,3 +121,35 @@ Integer range iterator used in `for var in rangef(...):`. `step` defaults to `1`
 
 ### `assertf(condition[, message])` *(statement)*
 Asserts that `condition` (`bool`) evaluates to `True`, raising `AssertionError` otherwise.
+
+## Environment, Arguments & File I/O
+
+Mofo exposes CLI arguments, environment variables, and file I/O through injected runtime ports (OS-backed when running scripts via `mofo`, and sandboxed in-memory during `mofo test`).
+
+### `argsf() -> list[str]`
+Returns the script CLI arguments (`[script_path, ...args]`, following Python `sys.argv`; empty in REPL and `mofo test`). Use `argsf()[1:]` to slice trailing flags/values.
+
+### `envf(name) -> Option[str]`
+Looks up environment variable `name: str`. Returns `None` if unset; narrow with `if val != None:` or `unwrapf(val, "default")`.
+
+### `existsf(path) -> bool`
+Returns `True` if a path exists on the configured filesystem port, `False` otherwise.
+
+### `readf(path) -> str`
+Reads UTF-8 text from `path: str`. Raises `IoError` if the file cannot be read.
+
+### `writef(path, content)` *(statement)*
+Writes `content: str` to `path: str`, creating or overwriting the file. Raises `IoError` if writing fails.
+
+```mofo
+args: list[str] = argsf()
+mode: str = unwrapf(envf("MOFO_MODE"), "default")
+config_path: str = "mofo_config.txt"
+
+def load_or_default(path: str) -> str:
+    if existsf(path):
+        return readf(path)
+    return "empty"
+
+printf(formatf("args={}, mode={}, cfg={}", lenf(args), mode, load_or_default(config_path)))
+```

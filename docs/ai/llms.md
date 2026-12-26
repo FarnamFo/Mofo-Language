@@ -41,7 +41,8 @@ minf(a,b,...|list[T])->T | maxf(a,b,...|list[T])->T | lenf(str|list[T]|dict[K,V]
 popf(xs:list[T],i?:int)->T | splitf(s:str,sep?:str)->list[str] | joinf(sep:str,xs:list[str])->str | trimf(s:str)->str
 formatf(tmpl:str,...)->str | replacef(s:str,old:str,new:str)->str | upperf(s:str)->str | lowerf(s:str)->str
 keysf(d:dict[K,V])->list[K] | valuesf(d:dict[K,V])->list[V] | getf(d:dict[K,V],k:K)->Option[V] | unwrapf(o:Option[T],d?:T)->T
-# Statements (not exprs): printf(x), appendf(xs,v), sortf(xs), assertf(cond[,msg])
+argsf()->list[str] | envf(name:str)->Option[str] | existsf(path:str)->bool | readf(path:str)->str
+# Statements (not exprs): printf(x), appendf(xs,v), sortf(xs), writef(path:str,content:str), assertf(cond[,msg])
 # String escapes: \n \r \t \" \\ (others -> InvalidEscape)
 
 ## BANNED PYTHONISMS (WILL FAIL)
@@ -50,13 +51,13 @@ xs.append(), bare `assert x`, class, set/tuple,
 comprehensions, lambda, f"...", try/except, default params, \t indentation
 
 ## CLI & JSON VERIFICATION
-mofo --json check <file.mofo>    # lex+parse+typecheck+static_contracts (exit 0|1)
-mofo --json test [path=.]        # runs 0-arg void `def test_*():` isolated; skips non-test exec
-mofo --json <file.mofo>          # runs + captures printf lines in `output`
+mofo --json check <file.mofo>         # lex+parse+typecheck+static_contracts (exit 0|1)
+mofo --json test [path=.]             # runs 0-arg void `def test_*():` isolated (sandboxed fs/env); skips non-test exec
+mofo --json <file.mofo> [args...]     # runs + captures printf lines in `output`; forwards args to argsf()
 JSON_OK  := {"ok":true,"command":"check|run|test","output"?:[],"summary"?:{total,passed,failed}}
 JSON_ERR := {"ok":false,"command":...,"file":...,"stage":"lex|parse|typecheck|runtime|test|io|cli","error_type":...,"line":n|null,"column":n|null,"message":...}
 STATIC_ERRS := non-bool contract | const-False requires/ensures | rangef(_,_,0) | [lit][const_oob]
-RUNTIME_ERRS := PreconditionError|PostconditionError|AssertionError|ZeroDivisionError|IndexError|KeyError|ValueError|OverflowError|RecursionError(depth>64)
+RUNTIME_ERRS := PreconditionError|PostconditionError|AssertionError|ZeroDivisionError|IndexError|KeyError|ValueError|OverflowError|RecursionError(depth>64)|IoError
 
 ## MIN_EXAMPLE
 def clamp(v:int,lo:int,hi:int)->int:

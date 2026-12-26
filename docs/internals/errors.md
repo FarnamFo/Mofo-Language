@@ -29,6 +29,7 @@ Every Mofo failure maps to a canonical `stage` and `error_type` returned by both
 | `UndefinedVariable` / `UndefinedFunction` | Unbound name lookup during dynamic/REPL execution |
 | `ArityMismatch` / `TypeMismatch` / `ReturnTypeMismatch` | Dynamic call/return type failure |
 | `InputFailure` / `OutputFailure` | I/O stream failure (`inputf` EOF, etc.) |
+| `IoError` | File read/write failure in `readf(...)` or `writef(...)` |
 
 ## Test & CLI Stages
 

@@ -11,6 +11,8 @@ use crate::runtime::domain::entities::variable::{
 use crate::runtime::domain::enums::ExecutionStatus;
 use crate::runtime::domain::exceptions::runtime_error::RuntimeError;
 use crate::runtime::helpers::dtos::{ExecuteProgramRequest, ExecutionReport};
+use crate::runtime::ports::env_provider::EnvProvider;
+use crate::runtime::ports::file_system::FileSystem;
 use crate::runtime::ports::input_reader::InputReader;
 use crate::runtime::ports::output_writer::OutputWriter;
 use crate::runtime::ports::symbol_repository::SymbolRepository;
@@ -45,6 +47,8 @@ pub struct ExecutionService {
     symbols: Box<dyn SymbolRepository>,
     output: Box<dyn OutputWriter>,
     input: Box<dyn InputReader>,
+    fs: Box<dyn FileSystem>,
+    env: Box<dyn EnvProvider>,
     functions: HashMap<String, FunctionRecord>,
     structs: HashMap<String, StructRecord>,
     struct_names: HashSet<String>,
@@ -56,11 +60,15 @@ impl ExecutionService {
         symbols: Box<dyn SymbolRepository>,
         output: Box<dyn OutputWriter>,
         input: Box<dyn InputReader>,
+        fs: Box<dyn FileSystem>,
+        env: Box<dyn EnvProvider>,
     ) -> Self {
         Self {
             symbols,
             output,
             input,
+            fs,
+            env,
             functions: HashMap::new(),
             structs: HashMap::new(),
             struct_names: HashSet::new(),
@@ -110,7 +118,10 @@ impl ExecutionService {
                             }
                         }
                         EvalExpr::BuiltinCall {
-                            func: func @ (RuntimeBuiltin::Appendf | RuntimeBuiltin::Sortf),
+                            func:
+                                func @ (RuntimeBuiltin::Appendf
+                                | RuntimeBuiltin::Sortf
+                                | RuntimeBuiltin::Writef),
                             args,
                         } => {
                             self.evaluate_builtin(*func, args)?;
@@ -186,7 +197,10 @@ impl ExecutionService {
                 Ok(StepOutcome::Next)
             }
             Instruction::Evaluate(EvalExpr::BuiltinCall {
-                func: func @ (RuntimeBuiltin::Appendf | RuntimeBuiltin::Sortf),
+                func:
+                    func @ (RuntimeBuiltin::Appendf
+                    | RuntimeBuiltin::Sortf
+                    | RuntimeBuiltin::Writef),
                 args,
             }) => {
                 self.evaluate_builtin(*func, args)?;
@@ -1389,6 +1403,61 @@ impl ExecutionService {
                 };
                 Value::Str(s.to_lowercase())
             }
+            RuntimeBuiltin::Argsf => {
+                let items = self.env.args().into_iter().map(Value::Str).collect();
+                Value::List(ListData::new(Some(DataType::Str), items))
+            }
+            RuntimeBuiltin::Envf => {
+                let Value::Str(name) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "envf",
+                        expected: "str",
+                        actual: args[0].data_type(),
+                    });
+                };
+                match self.env.get_var(name) {
+                    Some(v) => Value::Str(v),
+                    None => Value::None,
+                }
+            }
+            RuntimeBuiltin::Existsf => {
+                let Value::Str(path) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "existsf",
+                        expected: "str",
+                        actual: args[0].data_type(),
+                    });
+                };
+                Value::Bool(self.fs.exists(path))
+            }
+            RuntimeBuiltin::Readf => {
+                let Value::Str(path) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "readf",
+                        expected: "str",
+                        actual: args[0].data_type(),
+                    });
+                };
+                Value::Str(self.fs.read_file(path)?)
+            }
+            RuntimeBuiltin::Writef => {
+                let Value::Str(path) = &args[0] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "writef",
+                        expected: "str",
+                        actual: args[0].data_type(),
+                    });
+                };
+                let Value::Str(content) = &args[1] else {
+                    return Err(RuntimeError::InvalidArgumentType {
+                        func: "writef",
+                        expected: "str",
+                        actual: args[1].data_type(),
+                    });
+                };
+                self.fs.write_file(path, content)?;
+                return Ok(None);
+            }
         };
 
         Ok(Some(result))
@@ -1541,6 +1610,11 @@ fn builtin_name(func: RuntimeBuiltin) -> &'static str {
         RuntimeBuiltin::Replacef => "replacef",
         RuntimeBuiltin::Upperf => "upperf",
         RuntimeBuiltin::Lowerf => "lowerf",
+        RuntimeBuiltin::Argsf => "argsf",
+        RuntimeBuiltin::Envf => "envf",
+        RuntimeBuiltin::Existsf => "existsf",
+        RuntimeBuiltin::Readf => "readf",
+        RuntimeBuiltin::Writef => "writef",
     }
 }
 

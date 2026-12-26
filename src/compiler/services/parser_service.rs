@@ -1268,6 +1268,7 @@ impl<'a> ParseCursor<'a> {
         call_span: Option<Span>,
     ) -> Result<(), CompileError> {
         let valid = match func {
+            BuiltinFn::Argsf => count == 0,
             BuiltinFn::Inputf
             | BuiltinFn::Intf
             | BuiltinFn::Floatf
@@ -1281,11 +1282,16 @@ impl<'a> ParseCursor<'a> {
             | BuiltinFn::Keysf
             | BuiltinFn::Valuesf
             | BuiltinFn::Upperf
-            | BuiltinFn::Lowerf => count == 1,
+            | BuiltinFn::Lowerf
+            | BuiltinFn::Envf
+            | BuiltinFn::Existsf
+            | BuiltinFn::Readf => count == 1,
             BuiltinFn::Popf | BuiltinFn::Splitf | BuiltinFn::Unwrapf => count == 1 || count == 2,
             BuiltinFn::Powf => count == 2 || count == 3,
             BuiltinFn::Replacef => count == 3,
-            BuiltinFn::Appendf | BuiltinFn::Joinf | BuiltinFn::Getf => count == 2,
+            BuiltinFn::Appendf | BuiltinFn::Joinf | BuiltinFn::Getf | BuiltinFn::Writef => {
+                count == 2
+            }
             BuiltinFn::Minf | BuiltinFn::Maxf | BuiltinFn::Formatf => count >= 1,
         };
 
@@ -1294,6 +1300,7 @@ impl<'a> ParseCursor<'a> {
         }
 
         let expected = match func {
+            BuiltinFn::Argsf => "0",
             BuiltinFn::Inputf
             | BuiltinFn::Intf
             | BuiltinFn::Floatf
@@ -1307,11 +1314,14 @@ impl<'a> ParseCursor<'a> {
             | BuiltinFn::Keysf
             | BuiltinFn::Valuesf
             | BuiltinFn::Upperf
-            | BuiltinFn::Lowerf => "1",
+            | BuiltinFn::Lowerf
+            | BuiltinFn::Envf
+            | BuiltinFn::Existsf
+            | BuiltinFn::Readf => "1",
             BuiltinFn::Popf | BuiltinFn::Splitf | BuiltinFn::Unwrapf => "1 or 2",
             BuiltinFn::Powf => "2 or 3",
             BuiltinFn::Replacef => "3",
-            BuiltinFn::Appendf | BuiltinFn::Joinf | BuiltinFn::Getf => "2",
+            BuiltinFn::Appendf | BuiltinFn::Joinf | BuiltinFn::Getf | BuiltinFn::Writef => "2",
             BuiltinFn::Minf | BuiltinFn::Maxf | BuiltinFn::Formatf => "at least 1",
         };
 

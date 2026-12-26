@@ -33,13 +33,14 @@ src/
     │   ├── entities/                # Value, VariableRecord, Instruction, EvalExpr
     │   ├── enums.rs                 # ExecutionStatus
     │   └── exceptions/              # RuntimeError
-    ├── ports/                       # SymbolRepository, OutputWriter, InputReader traits
+    ├── ports/                       # SymbolRepository, OutputWriter, InputReader, FileSystem, EnvProvider
     ├── services/                    # ExecutionService
     ├── helpers/                     # ExecuteProgramRequest, ExecutionReport
     └── adapters/
-        ├── memory/                  # InMemorySymbolRepository, BufferOutputWriter, InMemoryInputReader
+        ├── memory/                  # InMemorySymbolRepository, BufferOutputWriter, InMemoryInputReader, InMemoryFileSystem, InMemoryEnvProvider
         ├── stdio/                   # StdoutOutputWriter, StdinInputReader
-        └── wiring/                  # build_execution_service(), build_buffered_execution_service()
+        ├── system/                  # FsFileSystem, OsEnv
+        └── wiring/                  # build_execution_service*(), build_buffered*_execution_service*()
 ```
 
 ## Dependency Rule (Strict)

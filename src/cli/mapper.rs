@@ -267,5 +267,10 @@ fn map_builtin(func: BuiltinFn) -> RuntimeBuiltin {
         BuiltinFn::Replacef => RuntimeBuiltin::Replacef,
         BuiltinFn::Upperf => RuntimeBuiltin::Upperf,
         BuiltinFn::Lowerf => RuntimeBuiltin::Lowerf,
+        BuiltinFn::Argsf => RuntimeBuiltin::Argsf,
+        BuiltinFn::Envf => RuntimeBuiltin::Envf,
+        BuiltinFn::Existsf => RuntimeBuiltin::Existsf,
+        BuiltinFn::Readf => RuntimeBuiltin::Readf,
+        BuiltinFn::Writef => RuntimeBuiltin::Writef,
     }
 }

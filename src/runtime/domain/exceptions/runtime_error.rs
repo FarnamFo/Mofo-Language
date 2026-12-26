@@ -68,6 +68,7 @@ pub enum RuntimeError {
     ArithmeticOverflow(String),
     OutputFailure(String),
     InputFailure(String),
+    IoError(String),
 }
 
 impl RuntimeError {
@@ -98,6 +99,7 @@ impl RuntimeError {
             Self::RecursionLimitExceeded => "RecursionError",
             Self::OutputFailure(_) => "OutputFailure",
             Self::InputFailure(_) => "InputFailure",
+            Self::IoError(_) => "IoError",
         }
     }
 }
@@ -193,6 +195,7 @@ impl fmt::Display for RuntimeError {
             Self::ArithmeticOverflow(msg) => write!(f, "OverflowError: {}", msg),
             Self::OutputFailure(msg) => write!(f, "Output error: {}", msg),
             Self::InputFailure(msg) => write!(f, "Input error: {}", msg),
+            Self::IoError(msg) => write!(f, "IoError: {}", msg),
         }
     }
 }
