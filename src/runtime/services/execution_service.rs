@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::runtime::domain::entities::instruction::{
     EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeContracts,
@@ -40,6 +41,7 @@ struct FunctionRecord {
 struct StructRecord {
     fields: Vec<(String, DataType)>,
     invariants: Vec<EvalExpr>,
+    methods: HashMap<String, Arc<FunctionRecord>>,
 }
 
 /// Application service executing runtime instructions against injected ports.
@@ -49,8 +51,8 @@ pub struct ExecutionService {
     input: Box<dyn InputReader>,
     fs: Box<dyn FileSystem>,
     env: Box<dyn EnvProvider>,
-    functions: HashMap<String, FunctionRecord>,
-    structs: HashMap<String, StructRecord>,
+    functions: HashMap<String, Arc<FunctionRecord>>,
+    structs: HashMap<String, Arc<StructRecord>>,
     struct_names: HashSet<String>,
     call_depth: usize,
 }
@@ -114,6 +116,15 @@ impl ExecutionService {
                     match expr {
                         EvalExpr::FunctionCall { name, args } => {
                             if let Some(val) = self.call_user_function(name, args)? {
+                                self.output.write_line(&val.to_string())?;
+                            }
+                        }
+                        EvalExpr::MethodCall {
+                            object,
+                            method,
+                            args,
+                        } => {
+                            if let Some(val) = self.call_struct_method(object, method, args)? {
                                 self.output.write_line(&val.to_string())?;
                             }
                         }
@@ -194,6 +205,14 @@ impl ExecutionService {
             }
             Instruction::Evaluate(EvalExpr::FunctionCall { name, args }) => {
                 self.call_user_function(name, args)?;
+                Ok(StepOutcome::Next)
+            }
+            Instruction::Evaluate(EvalExpr::MethodCall {
+                object,
+                method,
+                args,
+            }) => {
+                self.call_struct_method(object, method, args)?;
                 Ok(StepOutcome::Next)
             }
             Instruction::Evaluate(EvalExpr::BuiltinCall {
@@ -355,91 +374,13 @@ impl ExecutionService {
                 field,
                 op,
                 value,
-            } => {
-                let target_val = self.evaluate(target)?;
-                let Value::Struct(struct_data) = target_val else {
-                    return Err(RuntimeError::InvalidArgumentType {
-                        func: "field assignment",
-                        expected: "struct",
-                        actual: target_val.data_type(),
-                    });
-                };
-                let struct_rec = self
-                    .structs
-                    .get(&struct_data.struct_name)
-                    .cloned()
-                    .ok_or_else(|| {
-                        RuntimeError::UndefinedFunction(struct_data.struct_name.clone())
-                    })?;
-                let (_, field_dt) = struct_rec
-                    .fields
-                    .iter()
-                    .find(|(f_name, _)| f_name == field)
-                    .ok_or_else(|| RuntimeError::UndefinedVariable(field.clone()))?;
-
-                let rhs = self.evaluate(value)?;
-                let (new_val, candidate_fields) = {
-                    let guard = struct_data.fields.lock().expect("struct lock poisoned");
-                    let Some((_, current)) = guard.iter().find(|(f_name, _)| f_name == field) else {
-                        return Err(RuntimeError::UndefinedVariable(field.clone()));
-                    };
-                    let mut next_val = match op {
-                        None => rhs,
-                        Some(bin_op) => evaluate_binary(*bin_op, current.clone(), rhs)?,
-                    };
-                    next_val.apply_expected_type(field_dt);
-                    if !next_val.matches_type(field_dt) {
-                        return Err(RuntimeError::TypeMismatch {
-                            name: field.clone(),
-                            expected: field_dt.clone(),
-                            actual: next_val.data_type(),
-                        });
-                    }
-                    let mut cand = guard.clone();
-                    for (f_name, f_val) in cand.iter_mut() {
-                        if f_name == field {
-                            *f_val = next_val.clone();
-                            break;
-                        }
-                    }
-                    (next_val, cand)
-                };
-
-                self.check_struct_invariants(
-                    &struct_data.struct_name,
-                    &struct_rec.invariants,
-                    &candidate_fields,
-                )?;
-
-                let mut guard = struct_data.fields.lock().expect("struct lock poisoned");
-                for (f_name, f_val) in guard.iter_mut() {
-                    if f_name == field {
-                        *f_val = new_val;
-                        break;
-                    }
-                }
-                Ok(StepOutcome::Next)
-            }
+            } => self.execute_field_reassign(target, field, *op, value),
             Instruction::StructDef {
                 name,
                 fields,
                 invariants,
-            } => {
-                self.struct_names.insert(name.clone());
-                let mut parsed_fields = Vec::with_capacity(fields.len());
-                for f in fields {
-                    let dt = self.parse_runtime_type(&f.name, &f.var_type)?;
-                    parsed_fields.push((f.name.clone(), dt));
-                }
-                self.structs.insert(
-                    name.clone(),
-                    StructRecord {
-                        fields: parsed_fields,
-                        invariants: invariants.clone(),
-                    },
-                );
-                Ok(StepOutcome::Next)
-            }
+                methods,
+            } => self.register_struct(name, fields, invariants, methods),
             Instruction::If {
                 branches,
                 else_body,
@@ -658,12 +599,129 @@ impl ExecutionService {
 
         self.functions.insert(
             name.to_string(),
-            FunctionRecord {
+            Arc::new(FunctionRecord {
                 params: parsed_params,
                 return_type: parsed_return,
                 contracts: contracts.clone(),
                 body: body.to_vec(),
-            },
+            }),
+        );
+        Ok(StepOutcome::Next)
+    }
+
+    #[inline(never)]
+    fn execute_field_reassign(
+        &mut self,
+        target: &EvalExpr,
+        field: &str,
+        op: Option<RuntimeBinaryOp>,
+        value: &EvalExpr,
+    ) -> Result<StepOutcome, RuntimeError> {
+        let target_val = self.evaluate(target)?;
+        let Value::Struct(struct_data) = target_val else {
+            return Err(RuntimeError::InvalidArgumentType {
+                func: "field assignment",
+                expected: "struct",
+                actual: target_val.data_type(),
+            });
+        };
+        let struct_rec = self
+            .structs
+            .get(&struct_data.struct_name)
+            .cloned()
+            .ok_or_else(|| RuntimeError::UndefinedFunction(struct_data.struct_name.clone()))?;
+        let (_, field_dt) = struct_rec
+            .fields
+            .iter()
+            .find(|(f_name, _)| f_name == field)
+            .ok_or_else(|| RuntimeError::UndefinedVariable(field.to_string()))?;
+
+        let rhs = self.evaluate(value)?;
+        let (new_val, candidate_fields) = {
+            let guard = struct_data.fields.lock().expect("struct lock poisoned");
+            let Some((_, current)) = guard.iter().find(|(f_name, _)| f_name == field) else {
+                return Err(RuntimeError::UndefinedVariable(field.to_string()));
+            };
+            let mut next_val = match op {
+                None => rhs,
+                Some(bin_op) => evaluate_binary(bin_op, current.clone(), rhs)?,
+            };
+            next_val.apply_expected_type(field_dt);
+            if !next_val.matches_type(field_dt) {
+                return Err(RuntimeError::TypeMismatch {
+                    name: field.to_string(),
+                    expected: field_dt.clone(),
+                    actual: next_val.data_type(),
+                });
+            }
+            let mut cand = guard.clone();
+            for (f_name, f_val) in cand.iter_mut() {
+                if f_name == field {
+                    *f_val = next_val.clone();
+                    break;
+                }
+            }
+            (next_val, cand)
+        };
+
+        self.check_struct_invariants(
+            &struct_data.struct_name,
+            &struct_rec.invariants,
+            &candidate_fields,
+        )?;
+
+        let mut guard = struct_data.fields.lock().expect("struct lock poisoned");
+        for (f_name, f_val) in guard.iter_mut() {
+            if f_name == field {
+                *f_val = new_val;
+                break;
+            }
+        }
+        Ok(StepOutcome::Next)
+    }
+
+    #[inline(never)]
+    fn register_struct(
+        &mut self,
+        name: &str,
+        fields: &[RuntimeParam],
+        invariants: &[EvalExpr],
+        methods: &[crate::runtime::domain::entities::instruction::RuntimeStructMethod],
+    ) -> Result<StepOutcome, RuntimeError> {
+        self.struct_names.insert(name.to_string());
+        let mut parsed_fields = Vec::with_capacity(fields.len());
+        for f in fields {
+            let dt = self.parse_runtime_type(&f.name, &f.var_type)?;
+            parsed_fields.push((f.name.clone(), dt));
+        }
+        let mut parsed_methods = HashMap::new();
+        for m in methods {
+            let mut parsed_params = Vec::with_capacity(m.params.len());
+            for param in &m.params {
+                let dt = self.parse_runtime_type(&param.name, &param.var_type)?;
+                parsed_params.push((param.name.clone(), dt));
+            }
+            let parsed_return = match m.return_type.as_deref() {
+                Some(rt) => Some(self.parse_runtime_type(&m.name, rt)?),
+                None => None,
+            };
+            parsed_methods.insert(
+                m.name.clone(),
+                Arc::new(FunctionRecord {
+                    params: parsed_params,
+                    return_type: parsed_return,
+                    contracts: m.contracts.clone(),
+                    body: m.body.clone(),
+                }),
+            );
+        }
+        self.structs.insert(
+            name.to_string(),
+            Arc::new(StructRecord {
+                fields: parsed_fields,
+                invariants: invariants.to_vec(),
+                methods: parsed_methods,
+            }),
         );
         Ok(StepOutcome::Next)
     }
@@ -678,7 +736,58 @@ impl ExecutionService {
             .get(name)
             .cloned()
             .ok_or_else(|| RuntimeError::UndefinedFunction(name.to_string()))?;
+        self.invoke_record(name, &func, None, arg_exprs)
+    }
 
+    #[inline(never)]
+    fn call_struct_method(
+        &mut self,
+        object: &EvalExpr,
+        method: &str,
+        arg_exprs: &[EvalExpr],
+    ) -> Result<Option<Value>, RuntimeError> {
+        let target_val = self.evaluate(object)?;
+        let Value::Struct(struct_data) = target_val else {
+            return Err(RuntimeError::InvalidArgumentType {
+                func: "method call",
+                expected: "struct",
+                actual: target_val.data_type(),
+            });
+        };
+        let struct_rec = self
+            .structs
+            .get(&struct_data.struct_name)
+            .cloned()
+            .ok_or_else(|| RuntimeError::UndefinedFunction(struct_data.struct_name.clone()))?;
+        let full_name = format!("{}.{}", struct_data.struct_name, method);
+        let method_rec = struct_rec
+            .methods
+            .get(method)
+            .cloned()
+            .ok_or_else(|| RuntimeError::UndefinedFunction(full_name.clone()))?;
+        let ret = self.invoke_record(&full_name, &method_rec, Some(&struct_data), arg_exprs)?;
+        if !struct_rec.invariants.is_empty() {
+            let current_fields = struct_data
+                .fields
+                .lock()
+                .expect("struct lock poisoned")
+                .clone();
+            self.check_struct_invariants(
+                &struct_data.struct_name,
+                &struct_rec.invariants,
+                &current_fields,
+            )?;
+        }
+        Ok(ret)
+    }
+
+    fn invoke_record(
+        &mut self,
+        name: &str,
+        func: &FunctionRecord,
+        self_data: Option<&StructData>,
+        arg_exprs: &[EvalExpr],
+    ) -> Result<Option<Value>, RuntimeError> {
         if arg_exprs.len() != func.params.len() {
             return Err(RuntimeError::ArityMismatch {
                 name: name.to_string(),
@@ -708,6 +817,14 @@ impl ExecutionService {
         self.call_depth += 1;
         self.symbols.push_scope();
 
+        if let Some(struct_data) = self_data {
+            self.symbols.save(VariableRecord {
+                name: "self".to_string(),
+                data_type: DataType::Struct(struct_data.struct_name.clone()),
+                value: Value::Struct(struct_data.clone()),
+            });
+        }
+
         for (param_name, param_type, val) in evaluated_args {
             self.symbols.save(VariableRecord {
                 name: param_name,
@@ -716,64 +833,70 @@ impl ExecutionService {
             });
         }
 
-        let body_and_contracts = (|| -> Result<Option<Value>, RuntimeError> {
-            for (idx, req) in func.contracts.requires.iter().enumerate() {
-                if !self.evaluate(req)?.is_truthy() {
-                    return Err(RuntimeError::PreconditionError {
-                        name: name.to_string(),
-                        clause_index: idx,
-                    });
-                }
-            }
-
-            let step = self.execute_block(&func.body, false)?;
-            let ret_val = match (func.return_type.clone(), step) {
-                (Some(expected), StepOutcome::Return(Some(mut val))) => {
-                    val.apply_expected_type(&expected);
-                    if !val.matches_type(&expected) {
-                        return Err(RuntimeError::ReturnTypeMismatch {
-                            name: name.to_string(),
-                            expected,
-                            actual: val.data_type(),
-                        });
-                    }
-                    self.symbols.save(VariableRecord {
-                        name: "result".to_string(),
-                        data_type: expected,
-                        value: val.clone(),
-                    });
-                    Some(val)
-                }
-                (Some(expected), _) => {
-                    return Err(RuntimeError::MissingReturnValue {
-                        name: name.to_string(),
-                        expected,
-                    });
-                }
-                (None, StepOutcome::Return(Some(_))) => {
-                    return Err(RuntimeError::UnexpectedReturnValue {
-                        name: name.to_string(),
-                    });
-                }
-                (None, _) => None,
-            };
-
-            for (idx, ens) in func.contracts.ensures.iter().enumerate() {
-                if !self.evaluate(ens)?.is_truthy() {
-                    return Err(RuntimeError::PostconditionError {
-                        name: name.to_string(),
-                        clause_index: idx,
-                    });
-                }
-            }
-
-            Ok(ret_val)
-        })();
+        let res = self.execute_callable_body(name, func);
 
         self.symbols.pop_scope();
         self.call_depth -= 1;
 
-        body_and_contracts
+        res
+    }
+
+    fn execute_callable_body(
+        &mut self,
+        name: &str,
+        func: &FunctionRecord,
+    ) -> Result<Option<Value>, RuntimeError> {
+        for (idx, req) in func.contracts.requires.iter().enumerate() {
+            if !self.evaluate(req)?.is_truthy() {
+                return Err(RuntimeError::PreconditionError {
+                    name: name.to_string(),
+                    clause_index: idx,
+                });
+            }
+        }
+
+        let step = self.execute_block(&func.body, false)?;
+        let ret_val = match (func.return_type.clone(), step) {
+            (Some(expected), StepOutcome::Return(Some(mut val))) => {
+                val.apply_expected_type(&expected);
+                if !val.matches_type(&expected) {
+                    return Err(RuntimeError::ReturnTypeMismatch {
+                        name: name.to_string(),
+                        expected,
+                        actual: val.data_type(),
+                    });
+                }
+                self.symbols.save(VariableRecord {
+                    name: "result".to_string(),
+                    data_type: expected,
+                    value: val.clone(),
+                });
+                Some(val)
+            }
+            (Some(expected), _) => {
+                return Err(RuntimeError::MissingReturnValue {
+                    name: name.to_string(),
+                    expected,
+                });
+            }
+            (None, StepOutcome::Return(Some(_))) => {
+                return Err(RuntimeError::UnexpectedReturnValue {
+                    name: name.to_string(),
+                });
+            }
+            (None, _) => None,
+        };
+
+        for (idx, ens) in func.contracts.ensures.iter().enumerate() {
+            if !self.evaluate(ens)?.is_truthy() {
+                return Err(RuntimeError::PostconditionError {
+                    name: name.to_string(),
+                    clause_index: idx,
+                });
+            }
+        }
+
+        Ok(ret_val)
     }
 
     fn construct_struct(
@@ -1063,6 +1186,15 @@ impl ExecutionService {
                     .map(|(_, v)| v.clone())
                     .ok_or_else(|| RuntimeError::UndefinedVariable(member.clone()))
             }
+            EvalExpr::MethodCall {
+                object,
+                method,
+                args,
+            } => self
+                .call_struct_method(object, method, args)?
+                .ok_or_else(|| RuntimeError::VoidFunctionUsedAsValue {
+                    name: method.clone(),
+                }),
         }
     }
 

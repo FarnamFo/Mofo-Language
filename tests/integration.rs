@@ -2631,3 +2631,158 @@ fn test_result_static_and_runtime_errors() {
         "Execution Error: ValueError: called unwrap_errf() on Ok(99)"
     );
 }
+
+#[test]
+fn test_struct_methods_contracts_invariants_and_imports() {
+    let dir = TempTestDir::new("struct_methods");
+    dir.write(
+        "vec2.mofo",
+        "\
+struct Vec2:
+    x: float
+    y: float
+    tags: list[str]
+    requires x >= 0.0 and y >= 0.0
+    requires lenf(tags) <= 2
+
+    def scale(self, k: float):
+        requires k > 0.0
+        self.x *= k
+        self.y *= k
+
+    def add_tag(self, label: str):
+        appendf(self.tags, label)
+
+    def manhattan(self) -> float:
+        ensures result >= 0.0
+        return self.x + self.y
+
+    def scaled_manhattan(self, k: float) -> float:
+        self.scale(k)
+        return self.manhattan()
+
+origin_v: Vec2 = Vec2(1.0, 2.0, [])
+",
+    );
+    let main_file = dir.write(
+        "main.mofo",
+        "\
+import vec2
+from vec2 import Vec2
+
+v: Vec2 = Vec2(2.0, 3.0, [\"a\"])
+printf(v.scaled_manhattan(2.0))
+v.add_tag(\"b\")
+printf(v.tags)
+printf(vec2.origin_v.manhattan())
+
+def test_vec2_methods():
+    p: Vec2 = Vec2(1.5, 2.5, [])
+    p.scale(2.0)
+    assertf(p.x == 3.0 and p.y == 5.0)
+    assertf(p.manhattan() == 8.0)
+",
+    );
+
+    let bin = env!("CARGO_BIN_EXE_mofo");
+    let run_out = Command::new(bin)
+        .arg("--json")
+        .arg(&main_file)
+        .output()
+        .expect("run struct methods program");
+    assert!(
+        run_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&run_out.stdout);
+    assert!(
+        stdout.contains("\"output\":[\"10.0\",\"['a', 'b']\",\"3.0\"]"),
+        "unexpected stdout: {}",
+        stdout
+    );
+
+    let test_out = Command::new(bin)
+        .arg("--json")
+        .arg("test")
+        .arg(&main_file)
+        .output()
+        .expect("run mofo test on struct methods");
+    assert!(
+        test_out.status.success(),
+        "mofo test failed: stdout={}",
+        String::from_utf8_lossy(&test_out.stdout)
+    );
+}
+
+#[test]
+fn test_struct_method_static_and_runtime_errors() {
+    let static_cases = vec![
+        (
+            "struct S:\n    x: int\n    def bad():\n        pass",
+            "Struct method 'S.bad()' must take 'self' as its first parameter.",
+        ),
+        (
+            "struct S:\n    x: int\n    def x(self) -> int:\n        return self.x",
+            "Method 'x' in struct 'S' conflicts with a field of the same name.",
+        ),
+        (
+            "struct S:\n    x: int\n    def dup(self):\n        pass\n    def dup(self):\n        pass",
+            "Duplicate method 'dup' in struct 'S'.",
+        ),
+        (
+            "struct S:\n    x: int\ns: S = S(1)\ns.missing()",
+            "Struct 'S' has no method 'missing'.",
+        ),
+        (
+            "struct S:\n    x: int\n    def get(self, a: int) -> int:\n        return self.x + a\ns: S = S(1)\nprintf(s.get())",
+            "S.get() expected 1 argument(s), got 0.",
+        ),
+        (
+            "struct S:\n    x: int\n    def get(self, a: int) -> int:\n        return self.x + a\ns: S = S(1)\nprintf(s.get(\"bad\"))",
+            "Type mismatch for variable 'a': expected 'int', got 'str'.",
+        ),
+        (
+            "struct S:\n    x: int\n    def inc(self):\n        self.x += 1\ns: S = S(1)\ny: int = s.inc()",
+            "Function 'inc()' does not return a value.",
+        ),
+        (
+            "struct S:\n    x: int\n    def bad_ret(self) -> int:\n        if self.x > 0:\n            return self.x",
+            "S.bad_ret() may exit without returning a value of type 'int'.",
+        ),
+        (
+            "s: str = \"abc\"\ns.upper()",
+            "Unsupported method call '.upper()' on type 'str'",
+        ),
+    ];
+
+    for (src, expected_msg) in static_cases {
+        let err = run_source_captured(src).expect_err("invalid method usage must fail statically");
+        assert!(
+            err.to_string().contains(expected_msg),
+            "source `{}` produced `{}` without `{}`",
+            src,
+            err,
+            expected_msg
+        );
+    }
+
+    let req_err = run_source_captured(
+        "struct S:\n    x: int\n    def add(self, n: int):\n        requires n > 0\n        self.x += n\ns: S = S(1)\ns.add(0)",
+    )
+    .expect_err("violating method requires must raise PreconditionError");
+    assert!(req_err.to_string().contains("PreconditionError"));
+
+    let ens_err = run_source_captured(
+        "struct S:\n    x: int\n    def calc(self) -> int:\n        ensures result > 10\n        return self.x\ns: S = S(3)\nprintf(s.calc())",
+    )
+    .expect_err("violating method ensures must raise PostconditionError");
+    assert!(ens_err.to_string().contains("PostconditionError"));
+
+    // Invariant violation caused by mutating list field via appendf inside a method:
+    let inv_err = run_source_captured(
+        "struct Bag:\n    items: list[int]\n    requires lenf(items) <= 1\n    def push(self, v: int):\n        appendf(self.items, v)\nb: Bag = Bag([1])\nb.push(2)",
+    )
+    .expect_err("mutating list field past invariant inside method must raise PreconditionError");
+    assert!(inv_err.to_string().contains("PreconditionError"));
+}

@@ -1,7 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
-use crate::compiler::domain::entities::ast::{ASTNode, Expression, FunctionContracts, Program, Spanned};
+use crate::compiler::domain::entities::ast::{
+    ASTNode, Expression, FunctionContracts, Program, Spanned, StructMethod,
+};
 use crate::compiler::domain::exceptions::compile_error::CompileError;
 use crate::compiler::ports::source_reader::SourceReader;
 use crate::compiler::services::lexer_service::LexerService;
@@ -325,6 +327,7 @@ impl ModuleRewriter {
                 name,
                 fields,
                 invariants,
+                methods,
             } => {
                 if !is_top_level {
                     return Err(CompileError::type_error(
@@ -343,6 +346,47 @@ impl ModuleRewriter {
                 for inv in invariants {
                     new_invariants.push(self.rewrite_expr(inv, &field_shadow)?);
                 }
+                let mut new_methods = Vec::with_capacity(methods.len());
+                for method in methods {
+                    let mut m_shadow: HashSet<String> = HashSet::new();
+                    m_shadow.insert("self".to_string());
+                    for p in &method.params {
+                        m_shadow.insert(p.name.clone());
+                    }
+                    collect_local_assignments(&method.body, &mut m_shadow);
+
+                    let mut contract_shadow = m_shadow.clone();
+                    if method.return_type.is_some() {
+                        contract_shadow.insert("result".to_string());
+                    }
+                    let mut new_req = Vec::with_capacity(method.contracts.requires.len());
+                    for r in method.contracts.requires {
+                        new_req.push(self.rewrite_expr(r, &contract_shadow)?);
+                    }
+                    let mut new_ens = Vec::with_capacity(method.contracts.ensures.len());
+                    for e in method.contracts.ensures {
+                        new_ens.push(self.rewrite_expr(e, &contract_shadow)?);
+                    }
+                    let new_body = self.rewrite_block(method.body, &m_shadow)?;
+                    let mut rewritten_params = Vec::with_capacity(method.params.len());
+                    for mut p in method.params {
+                        p.var_type = rewrite_type_str(&p.var_type, &self.struct_map);
+                        rewritten_params.push(p);
+                    }
+                    let rewritten_ret = method
+                        .return_type
+                        .map(|rt| rewrite_type_str(&rt, &self.struct_map));
+                    new_methods.push(StructMethod {
+                        name: method.name,
+                        params: rewritten_params,
+                        return_type: rewritten_ret,
+                        contracts: FunctionContracts {
+                            requires: new_req,
+                            ensures: new_ens,
+                        },
+                        body: new_body,
+                    });
+                }
                 let renamed = if let Some(prefix) = &self.module_prefix {
                     format!("{}{}", prefix, name)
                 } else {
@@ -352,6 +396,7 @@ impl ModuleRewriter {
                     name: renamed,
                     fields: new_fields,
                     invariants: new_invariants,
+                    methods: new_methods,
                 }
             }
             ASTNode::If {

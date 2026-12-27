@@ -90,6 +90,16 @@ pub struct RuntimeContracts {
     pub ensures: Vec<EvalExpr>,
 }
 
+/// Typed method stored on a runtime `StructRecord`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuntimeStructMethod {
+    pub name: String,
+    pub params: Vec<RuntimeParam>,
+    pub return_type: Option<String>,
+    pub contracts: RuntimeContracts,
+    pub body: Vec<Instruction>,
+}
+
 /// Executable runtime instructions decoupled from compiler AST types.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Instruction {
@@ -121,6 +131,7 @@ pub enum Instruction {
         name: String,
         fields: Vec<RuntimeParam>,
         invariants: Vec<EvalExpr>,
+        methods: Vec<RuntimeStructMethod>,
     },
     If {
         branches: Vec<(EvalExpr, Vec<Instruction>)>,
@@ -202,5 +213,10 @@ pub enum EvalExpr {
     MemberAccess {
         object: Box<EvalExpr>,
         member: String,
+    },
+    MethodCall {
+        object: Box<EvalExpr>,
+        method: String,
+        args: Vec<EvalExpr>,
     },
 }

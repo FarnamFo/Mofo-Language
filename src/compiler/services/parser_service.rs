@@ -1,6 +1,6 @@
 use crate::compiler::domain::entities::ast::{
     ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, FunctionContracts, Parameter, Program,
-    Spanned, UnaryOp,
+    Spanned, StructMethod, UnaryOp,
 };
 use crate::compiler::domain::entities::token::{Span, SpannedToken, Token};
 use crate::compiler::domain::exceptions::compile_error::CompileError;
@@ -418,6 +418,7 @@ impl<'a> ParseCursor<'a> {
 
         let mut fields = Vec::new();
         let mut invariants = Vec::new();
+        let mut methods = Vec::new();
 
         while let Some(token) = self.current_token() {
             match token {
@@ -430,6 +431,9 @@ impl<'a> ParseCursor<'a> {
                     let expr = self.parse_expression()?;
                     self.consume_statement_end()?;
                     invariants.push(expr);
+                }
+                Token::KeywordDef => {
+                    methods.push(self.parse_struct_method(&struct_name)?);
                 }
                 Token::Identifier(field_name) => {
                     let f_name = field_name.clone();
@@ -447,7 +451,7 @@ impl<'a> ParseCursor<'a> {
                 }
                 _ => {
                     return Err(self.error(
-                        "Expected field declaration ('name: type') or 'requires' invariant inside struct.",
+                        "Expected field declaration ('name: type'), 'requires' invariant, or 'def' method inside struct.",
                     ));
                 }
             }
@@ -467,18 +471,65 @@ impl<'a> ParseCursor<'a> {
             name: struct_name,
             fields,
             invariants,
+            methods,
         })
     }
 
-    fn parse_function_def(&mut self) -> Result<ASTNode, CompileError> {
+    fn parse_struct_method(&mut self, struct_name: &str) -> Result<StructMethod, CompileError> {
         self.consume(); // 'def'
         let Some(Token::Identifier(name)) = self.current_token() else {
-            return Err(self.error("Expected function name after 'def'."));
+            return Err(self.error(format!(
+                "Expected method name after 'def' inside struct '{}'.",
+                struct_name
+            )));
         };
-        let fn_name = name.clone();
+        let method_name = name.clone();
         self.consume();
 
-        self.expect(&Token::ParenOpen, "Expected '(' after function name.")?;
+        self.expect(&Token::ParenOpen, "Expected '(' after method name.")?;
+        match self.current_token() {
+            Some(Token::Identifier(first)) if first == "self" => {
+                self.consume();
+            }
+            _ => {
+                return Err(self.error(format!(
+                    "Struct method '{}.{}()' must take 'self' as its first parameter.",
+                    struct_name, method_name
+                )));
+            }
+        }
+        let mut params = Vec::new();
+        if self.current_token() == Some(&Token::Comma) {
+            self.consume();
+            params = self.parse_typed_params()?;
+        }
+        self.expect(&Token::ParenClose, "Expected ')' after method parameters.")?;
+
+        let return_type = if self.current_token() == Some(&Token::Arrow) {
+            self.consume();
+            Some(self.parse_type_annotation("Expected return type after '->'.")?)
+        } else {
+            None
+        };
+
+        let saved_loop_depth = self.loop_depth;
+        self.loop_depth = 0;
+        self.function_depth += 1;
+        let result = self.parse_function_block();
+        self.function_depth -= 1;
+        self.loop_depth = saved_loop_depth;
+
+        let (contracts, body) = result?;
+        Ok(StructMethod {
+            name: method_name,
+            params,
+            return_type,
+            contracts,
+            body,
+        })
+    }
+
+    fn parse_typed_params(&mut self) -> Result<Vec<Parameter>, CompileError> {
         let mut params = Vec::new();
         if self.current_token() != Some(&Token::ParenClose) {
             loop {
@@ -507,6 +558,19 @@ impl<'a> ParseCursor<'a> {
                 }
             }
         }
+        Ok(params)
+    }
+
+    fn parse_function_def(&mut self) -> Result<ASTNode, CompileError> {
+        self.consume(); // 'def'
+        let Some(Token::Identifier(name)) = self.current_token() else {
+            return Err(self.error("Expected function name after 'def'."));
+        };
+        let fn_name = name.clone();
+        self.consume();
+
+        self.expect(&Token::ParenOpen, "Expected '(' after function name.")?;
+        let params = self.parse_typed_params()?;
         self.expect(&Token::ParenClose, "Expected ')' after function parameters.")?;
 
         let return_type = if self.current_token() == Some(&Token::Arrow) {

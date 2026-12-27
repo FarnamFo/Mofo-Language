@@ -7,7 +7,7 @@ K := str|int|bool; empty `[]`/`{}` require typed target; `None` matches Option[T
 ## GRAMMAR
 Decl    := id ":" T "=" Expr                      # :T MANDATORY on init
 Assign  := (id | Expr"["Expr"]" | Expr"."id) ("="|"+="|"-="|"*="|"/="| "//="|"%="|"**=") Expr
-Struct  := "struct" id ":" NL IND (id ":" T | "requires" BoolExpr)+ DED  # ctor Name(f1,...); invariants on ctor & mut
+Struct  := "struct" id ":" NL IND (id ":" T | "requires" BoolExpr | "def" id "(self" ("," id":"T)* ")" ["->" T] ":" Block)+ DED  # ctor Name(f1,...); inv on ctor/mut/method
 If      := "if" Expr ":" NL Block ("elif" Expr ":" NL Block)* ("else:" NL Block)?
 While   := "while" Expr ":" NL Block
 ForRng  := "for" id "in" "rangef(" Expr ("," Expr ("," Expr)?)? "):" NL Block

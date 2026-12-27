@@ -1,10 +1,10 @@
 use crate::compiler::domain::entities::ast::{
     ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, FunctionContracts, Parameter, Program,
-    Spanned, UnaryOp,
+    Spanned, StructMethod, UnaryOp,
 };
 use crate::runtime::domain::entities::instruction::{
     EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeContracts,
-    RuntimeParam, RuntimeUnaryOp,
+    RuntimeParam, RuntimeStructMethod, RuntimeUnaryOp,
 };
 
 /// Maps compiled AST statements into runtime instructions across context boundaries.
@@ -60,10 +60,12 @@ fn map_statement(stmt: Spanned<ASTNode>) -> Instruction {
             name,
             fields,
             invariants,
+            methods,
         } => Instruction::StructDef {
             name,
             fields: fields.into_iter().map(map_param).collect(),
             invariants: invariants.into_iter().map(map_expression).collect(),
+            methods: methods.into_iter().map(map_struct_method).collect(),
         },
         ASTNode::If {
             branches,
@@ -187,7 +189,25 @@ fn map_expression(expr: Spanned<Expression>) -> EvalExpr {
             object: Box::new(map_expression(*object)),
             member,
         },
-        Expression::MethodCall { object, .. } => map_expression(*object),
+        Expression::MethodCall {
+            object,
+            method,
+            args,
+        } => EvalExpr::MethodCall {
+            object: Box::new(map_expression(*object)),
+            method,
+            args: args.into_iter().map(map_expression).collect(),
+        },
+    }
+}
+
+fn map_struct_method(method: StructMethod) -> RuntimeStructMethod {
+    RuntimeStructMethod {
+        name: method.name,
+        params: method.params.into_iter().map(map_param).collect(),
+        return_type: method.return_type,
+        contracts: map_contracts(method.contracts),
+        body: method.body.into_iter().map(map_statement).collect(),
     }
 }
 

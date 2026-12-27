@@ -18,7 +18,7 @@ Mofo is a **statically typed**, **Python-inspired**, **indentation-scoped** inte
 - `dict[K, V]` — insertion-ordered homogeneous mutable dictionary (`K` in `str | int | bool`, e.g., `dict[str, int]`, `dict[str, list[int]]`)
 - `Option[T]` — explicit nullable wrapper accepting `None` or `T` (`Option[int]`, `Option[str]`); `TypeCheckerService` rejects using `Option[T]` as `T` unless narrowed (`if x != None:`, early-exit guard `if x == None: return`, `requires x != None`) or unwrapped via `unwrapf`
 - `Result[T, E]` — checked error-handling wrapper (`Ok(val)` / `Err(err)`); inspect with `is_okf(r)` / `is_errf(r)` (with flow-sensitive narrowing in `if`/`else`/early-exit guards/`requires`) and extract via `unwrap_okf(r[, default])` / `unwrap_errf(r)`
-- `struct Name:` — top-level typed data record with fields (`field: T`), optional `requires` invariants checked at construction (`Name(...)`) and field mutation (`p.field = v`)
+- `struct Name:` — top-level typed data record with fields (`field: T`), optional `requires` invariants checked at construction (`Name(...)`), field mutation (`p.field = v`), and methods (`def m(self, ...)`) checked after mutation
 
 > **Important:** Empty literals `[]` and `{}` require an explicit typed target (`xs: list[int] = []`, `d: dict[str, int] = {}`, or typed return/parameter); untyped `printf([])` or `printf({})` fails static type checking.
 
@@ -115,9 +115,9 @@ Contract rules:
 - Do **NOT** omit `: type` on initial variable declarations (`x = 1` fails to parse).
 - Do **NOT** use Python names without `f`: use `printf`, `inputf`, `typef`, `intf`, `floatf`, `strf`, `boolf`, `absf`, `powf`, `minf`, `maxf`, `lenf`, `keysf`, `valuesf`, `getf`, `unwrapf`, `appendf`, `popf`, `sortf`, `splitf`, `joinf`, `trimf`, `formatf`, `replacef`, `upperf`, `lowerf`, `argsf`, `envf`, `existsf`, `readf`, `try_readf`, `try_intf`, `is_okf`, `is_errf`, `unwrap_okf`, `unwrap_errf`, `writef`, `rangef`, and `assertf(...)`.
 - Do **NOT** use bare `assert cond` — always write `assertf(cond)` or `assertf(cond, "msg")`.
-- Do **NOT** call methods like `items.append(x)` — use `appendf(items, x)`.
+- Do **NOT** call methods like `items.append(x)` — use `appendf(items, x)`. Method calls are valid on `struct` instances (`p.method(...)`) and imported module namespaces (`mod.fn(...)`).
 - Do **NOT** use tabs for indentation — use 4 spaces per block.
-- Unsupported syntax: `class`, arbitrary method calls like `items.append(x)` (except imported module functions like `mod.fn()` and `struct` field access `p.x`), sets (`{1, 2}`), `tuple`, list comprehensions, `lambda`, f-strings (`f"{x}"`), `try`/`except`, default parameter values.
+- Unsupported syntax: `class`, arbitrary method calls like `items.append(x)` (except `struct` methods/fields and imported module functions `mod.fn()`), sets (`{1, 2}`), `tuple`, list comprehensions, `lambda`, f-strings (`f"{x}"`), `try`/`except`, default parameter values.
 
 ---
 

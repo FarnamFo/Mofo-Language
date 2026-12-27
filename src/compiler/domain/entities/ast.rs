@@ -195,6 +195,16 @@ pub struct FunctionContracts {
     pub ensures: Vec<Spanned<Expression>>,
 }
 
+/// Typed method declared inside a `struct` block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructMethod {
+    pub name: String,
+    pub params: Vec<Parameter>,
+    pub return_type: Option<String>,
+    pub contracts: FunctionContracts,
+    pub body: Vec<Spanned<ASTNode>>,
+}
+
 /// Top-level and block AST statements produced by the parser.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ASTNode {
@@ -226,6 +236,7 @@ pub enum ASTNode {
         name: String,
         fields: Vec<Parameter>,
         invariants: Vec<Spanned<Expression>>,
+        methods: Vec<StructMethod>,
     },
     If {
         branches: Vec<(Spanned<Expression>, Vec<Spanned<ASTNode>>)>,

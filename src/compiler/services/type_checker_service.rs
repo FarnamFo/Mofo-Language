@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::compiler::domain::entities::ast::{
-    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, Parameter, Program, Spanned, UnaryOp,
+    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, FunctionContracts, Parameter, Program,
+    Spanned, StructMethod, UnaryOp,
 };
 use crate::compiler::domain::entities::token::Span;
 use crate::compiler::domain::exceptions::compile_error::CompileError;
@@ -69,6 +70,7 @@ struct FunctionSig {
 #[derive(Debug, Clone)]
 struct StructSig {
     fields: Vec<(String, DataType)>,
+    methods: HashMap<String, FunctionSig>,
 }
 
 /// Static semantic & type checker running on the parsed AST before execution.
@@ -96,8 +98,14 @@ impl TypeCheckerService {
         }
 
         for stmt in &program.statements {
-            if let ASTNode::StructDef { name, fields, .. } = &stmt.node {
-                let sig = checker.build_struct_signature(name, fields, stmt.span)?;
+            if let ASTNode::StructDef {
+                name,
+                fields,
+                methods,
+                ..
+            } = &stmt.node
+            {
+                let sig = checker.build_struct_signature(name, fields, methods, stmt.span)?;
                 checker.structs.insert(name.clone(), sig);
             }
         }
@@ -154,6 +162,7 @@ impl TypeEnv {
         &self,
         struct_name: &str,
         fields: &[Parameter],
+        methods: &[StructMethod],
         span: Option<Span>,
     ) -> Result<StructSig, CompileError> {
         let mut parsed_fields = Vec::with_capacity(fields.len());
@@ -168,8 +177,35 @@ impl TypeEnv {
             let dt = self.parse_type(&field.var_type, span)?;
             parsed_fields.push((field.name.clone(), dt));
         }
+
+        let mut parsed_methods = HashMap::new();
+        for method in methods {
+            if seen.contains(&method.name) {
+                return Err(CompileError::type_error(
+                    format!(
+                        "Method '{}' in struct '{}' conflicts with a field of the same name.",
+                        method.name, struct_name
+                    ),
+                    span,
+                ));
+            }
+            if parsed_methods.contains_key(&method.name) {
+                return Err(CompileError::type_error(
+                    format!(
+                        "Duplicate method '{}' in struct '{}'.",
+                        method.name, struct_name
+                    ),
+                    span,
+                ));
+            }
+            let sig =
+                self.build_signature(&method.params, method.return_type.as_deref(), span)?;
+            parsed_methods.insert(method.name.clone(), sig);
+        }
+
         Ok(StructSig {
             fields: parsed_fields,
+            methods: parsed_methods,
         })
     }
 
@@ -481,6 +517,7 @@ impl TypeEnv {
                 name,
                 fields,
                 invariants,
+                methods,
             } => {
                 if self.locals.is_some() {
                     return Err(CompileError::type_error(
@@ -492,7 +529,8 @@ impl TypeEnv {
                     existing
                 } else {
                     self.struct_names.insert(name.clone());
-                    let built = self.build_struct_signature(name, fields, stmt.span)?;
+                    let built =
+                        self.build_struct_signature(name, fields, methods, stmt.span)?;
                     self.structs.insert(name.clone(), built.clone());
                     built
                 };
@@ -529,6 +567,31 @@ impl TypeEnv {
 
                     self.locals = prev_locals;
                     inv_res?;
+                }
+
+                for method in methods {
+                    let m_sig = sig
+                        .methods
+                        .get(&method.name)
+                        .cloned()
+                        .expect("struct method registered above");
+                    let mut m_locals = HashMap::new();
+                    m_locals.insert("self".to_string(), DataType::Struct(name.clone()));
+                    for (p_name, p_dt) in &m_sig.params {
+                        m_locals.insert(p_name.clone(), p_dt.clone());
+                    }
+                    let mut param_names = vec!["self".to_string()];
+                    param_names.extend(m_sig.params.iter().map(|(p, _)| p.clone()));
+                    let display_name = format!("{}.{}", name, method.name);
+                    self.check_callable_body(
+                        &display_name,
+                        m_locals,
+                        &param_names,
+                        &m_sig.return_type,
+                        &method.contracts,
+                        &method.body,
+                        stmt.span,
+                    )?;
                 }
                 Ok(())
             }
@@ -668,108 +731,21 @@ impl TypeEnv {
                 let sig = self.build_signature(params, return_type.as_deref(), stmt.span)?;
                 self.functions.insert(name.clone(), sig.clone());
 
-                let prev_locals = self.locals.take();
-                let prev_result_states = std::mem::take(&mut self.result_states);
-                let prev_fn_name = self.current_fn_name.replace(name.clone());
-                let prev_ret = self.current_return_type.replace(sig.return_type.clone());
-
                 let mut fn_locals = HashMap::new();
                 for (p_name, p_type) in &sig.params {
                     fn_locals.insert(p_name.clone(), p_type.clone());
                 }
-                self.locals = Some(fn_locals);
-
-                let contract_res = (|| -> Result<(), CompileError> {
-                    for req in &contracts.requires {
-                        let t = self.require_value(req, Some(&DataType::Bool))?;
-                        if !t.matches_expected(&DataType::Bool) {
-                            return Err(CompileError::type_error(
-                                format!(
-                                    "requires condition must be 'bool', got '{}'.",
-                                    t.label()
-                                ),
-                                req.span.or(stmt.span),
-                            ));
-                        }
-                        if matches!(eval_const_expr(req), Some(v) if !v.is_truthy()) {
-                            return Err(CompileError::type_error(
-                                "requires condition is statically False (function can never be called).",
-                                req.span.or(stmt.span),
-                            ));
-                        }
-                    }
-
-                    if let Some(ret_dt) = &sig.return_type {
-                        if let Some(locs) = &mut self.locals {
-                            locs.entry("result".to_string())
-                                .or_insert_with(|| ret_dt.clone());
-                        }
-                    }
-                    for ens in &contracts.ensures {
-                        let t = self.require_value(ens, Some(&DataType::Bool))?;
-                        if !t.matches_expected(&DataType::Bool) {
-                            return Err(CompileError::type_error(
-                                format!(
-                                    "ensures condition must be 'bool', got '{}'.",
-                                    t.label()
-                                ),
-                                ens.span.or(stmt.span),
-                            ));
-                        }
-                        if matches!(eval_const_expr(ens), Some(v) if !v.is_truthy()) {
-                            return Err(CompileError::type_error(
-                                "ensures condition is statically False (postcondition can never hold).",
-                                ens.span.or(stmt.span),
-                            ));
-                        }
-                    }
-                    if let Some(locs) = &mut self.locals {
-                        if !sig.params.iter().any(|(p, _)| p == "result") {
-                            locs.remove("result");
-                        }
-                    }
-                    Ok(())
-                })();
-
-                let body_res = if contract_res.is_ok() {
-                    let mut req_narrowings = Vec::new();
-                    let mut req_results = Vec::new();
-                    for req in &contracts.requires {
-                        collect_not_none_vars(req, &mut req_narrowings);
-                        collect_result_checks(req, &mut req_results);
-                    }
-                    for v in req_narrowings {
-                        self.narrow_var_to_inner(&v);
-                    }
-                    for (v, state) in req_results {
-                        self.result_states.insert(v, state);
-                    }
-                    self.check_block(body)
-                } else {
-                    Ok(())
-                };
-
-                self.locals = prev_locals;
-                self.result_states = prev_result_states;
-                self.current_fn_name = prev_fn_name;
-                self.current_return_type = prev_ret;
-
-                contract_res?;
-                body_res?;
-
-                if let Some(expected_ret) = sig.return_type {
-                    if !block_definitely_returns(body) {
-                        return Err(CompileError::type_error(
-                            format!(
-                                "{}() may exit without returning a value of type '{}'.",
-                                name, expected_ret
-                            ),
-                            stmt.span,
-                        ));
-                    }
-                }
-
-                Ok(())
+                let param_names: Vec<String> =
+                    sig.params.iter().map(|(p, _)| p.clone()).collect();
+                self.check_callable_body(
+                    name,
+                    fn_locals,
+                    &param_names,
+                    &sig.return_type,
+                    contracts,
+                    body,
+                    stmt.span,
+                )
             }
             ASTNode::Return(expr) => {
                 let fn_name = self
@@ -825,6 +801,111 @@ impl TypeEnv {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn check_callable_body(
+        &mut self,
+        display_name: &str,
+        locals: HashMap<String, DataType>,
+        param_names: &[String],
+        return_type: &Option<DataType>,
+        contracts: &FunctionContracts,
+        body: &[Spanned<ASTNode>],
+        span: Option<Span>,
+    ) -> Result<(), CompileError> {
+        let prev_locals = self.locals.take();
+        let prev_result_states = std::mem::take(&mut self.result_states);
+        let prev_fn_name = self.current_fn_name.replace(display_name.to_string());
+        let prev_ret = self.current_return_type.replace(return_type.clone());
+
+        self.locals = Some(locals);
+
+        let contract_res = (|| -> Result<(), CompileError> {
+            for req in &contracts.requires {
+                let t = self.require_value(req, Some(&DataType::Bool))?;
+                if !t.matches_expected(&DataType::Bool) {
+                    return Err(CompileError::type_error(
+                        format!("requires condition must be 'bool', got '{}'.", t.label()),
+                        req.span.or(span),
+                    ));
+                }
+                if matches!(eval_const_expr(req), Some(v) if !v.is_truthy()) {
+                    return Err(CompileError::type_error(
+                        "requires condition is statically False (function can never be called).",
+                        req.span.or(span),
+                    ));
+                }
+            }
+
+            if let Some(ret_dt) = return_type {
+                if let Some(locs) = &mut self.locals {
+                    locs.entry("result".to_string())
+                        .or_insert_with(|| ret_dt.clone());
+                }
+            }
+            for ens in &contracts.ensures {
+                let t = self.require_value(ens, Some(&DataType::Bool))?;
+                if !t.matches_expected(&DataType::Bool) {
+                    return Err(CompileError::type_error(
+                        format!("ensures condition must be 'bool', got '{}'.", t.label()),
+                        ens.span.or(span),
+                    ));
+                }
+                if matches!(eval_const_expr(ens), Some(v) if !v.is_truthy()) {
+                    return Err(CompileError::type_error(
+                        "ensures condition is statically False (postcondition can never hold).",
+                        ens.span.or(span),
+                    ));
+                }
+            }
+            if let Some(locs) = &mut self.locals {
+                if !param_names.iter().any(|p| p == "result") {
+                    locs.remove("result");
+                }
+            }
+            Ok(())
+        })();
+
+        let body_res = if contract_res.is_ok() {
+            let mut req_narrowings = Vec::new();
+            let mut req_results = Vec::new();
+            for req in &contracts.requires {
+                collect_not_none_vars(req, &mut req_narrowings);
+                collect_result_checks(req, &mut req_results);
+            }
+            for v in req_narrowings {
+                self.narrow_var_to_inner(&v);
+            }
+            for (v, state) in req_results {
+                self.result_states.insert(v, state);
+            }
+            self.check_block(body)
+        } else {
+            Ok(())
+        };
+
+        self.locals = prev_locals;
+        self.result_states = prev_result_states;
+        self.current_fn_name = prev_fn_name;
+        self.current_return_type = prev_ret;
+
+        contract_res?;
+        body_res?;
+
+        if let Some(expected_ret) = return_type {
+            if !block_definitely_returns(body) {
+                return Err(CompileError::type_error(
+                    format!(
+                        "{}() may exit without returning a value of type '{}'.",
+                        display_name, expected_ret
+                    ),
+                    span,
+                ));
+            }
+        }
+
+        Ok(())
+    }
+
     fn check_loop_with_var(
         &mut self,
         var_name: &str,
@@ -862,6 +943,7 @@ impl TypeEnv {
                 let fn_name = match &expr.node {
                     Expression::FunctionCall { name, .. } => name.as_str(),
                     Expression::BuiltinCall { func, .. } => func.as_str(),
+                    Expression::MethodCall { method, .. } => method.as_str(),
                     _ => "expression",
                 };
                 Err(CompileError::type_error(
@@ -1117,15 +1199,72 @@ impl TypeEnv {
                     )),
                 }
             }
-            Expression::MethodCall { object, method, .. } => {
-                self.require_value(object, None)?;
-                Err(CompileError::type_error(
-                    format!(
-                        "Unsupported method call '.{}()' (use '*f' built-ins or an imported module).",
-                        method
-                    ),
-                    expr.span,
-                ))
+            Expression::MethodCall {
+                object,
+                method,
+                args,
+            } => {
+                let obj_type = self.require_value(object, None)?;
+                match obj_type {
+                    ExprType::Exact(DataType::Struct(s_name)) => {
+                        let struct_sig = self.structs.get(&s_name).cloned().ok_or_else(|| {
+                            CompileError::type_error(
+                                format!("Unknown struct '{}'.", s_name),
+                                object.span.or(expr.span),
+                            )
+                        })?;
+                        let method_sig =
+                            struct_sig.methods.get(method).cloned().ok_or_else(|| {
+                                CompileError::type_error(
+                                    format!("Struct '{}' has no method '{}'.", s_name, method),
+                                    expr.span,
+                                )
+                            })?;
+                        if args.len() != method_sig.params.len() {
+                            return Err(CompileError::type_error(
+                                format!(
+                                    "{}.{}() expected {} argument(s), got {}.",
+                                    s_name,
+                                    method,
+                                    method_sig.params.len(),
+                                    args.len()
+                                ),
+                                expr.span,
+                            ));
+                        }
+                        for (arg_expr, (param_name, expected_type)) in
+                            args.iter().zip(method_sig.params.iter())
+                        {
+                            let actual = self.require_value(arg_expr, Some(expected_type))?;
+                            if !actual.matches_expected(expected_type) {
+                                return Err(CompileError::type_error(
+                                    format!(
+                                        "Type mismatch for variable '{}': expected '{}', got '{}'.",
+                                        param_name,
+                                        expected_type,
+                                        actual.label()
+                                    ),
+                                    arg_expr.span.or(expr.span),
+                                ));
+                            }
+                        }
+                        Ok(method_sig.return_type.map(ExprType::Exact))
+                    }
+                    ExprType::Dynamic => {
+                        for arg_expr in args {
+                            self.require_value(arg_expr, None)?;
+                        }
+                        Ok(Some(ExprType::Dynamic))
+                    }
+                    other => Err(CompileError::type_error(
+                        format!(
+                            "Unsupported method call '.{}()' on type '{}' (use '*f' built-ins, struct methods, or an imported module).",
+                            method,
+                            other.label()
+                        ),
+                        expr.span,
+                    )),
+                }
             }
         }
     }

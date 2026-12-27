@@ -24,6 +24,31 @@ printf(box.origin.x)    # 5.0
 printf(typef(origin))   # <class 'Point'>
 ```
 
+## Struct Methods (`self`) & Contracts
+
+Structs can define methods inside the `struct Name:` block using `def method(self, ...):`. The first parameter is always `self` (implicitly typed as the enclosing struct) and supports `requires` / `ensures` contracts alongside the struct's own invariants:
+
+```mofo
+struct Counter:
+    value: int
+    step: int
+    requires value >= 0 and step > 0
+
+    def add(self, times: int) -> int:
+        requires times > 0
+        ensures result >= self.value
+        self.value += self.step * times
+        return self.value
+
+    def reset(self):
+        self.value = 0
+
+c: Counter = Counter(10, 5)
+printf(c.add(3))   # 25
+c.reset()
+printf(c.value)    # 0
+```
+
 ## Working with Collections & `Option[Struct]`
 
 Struct types work seamlessly inside `list[T]`, `dict[K, V]` values, `Option[T]`, function signatures, and cross-file `import` statements:
@@ -48,5 +73,5 @@ printf(total_qty(inv))  # 10
 ## Safety & Invariant Guarantees
 
 - **Compile-time checks:** Field names, field types, constructor arity, unknown struct names, and statically `False` `requires` invariants fail in `mofo check`.
-- **Runtime invariant enforcement:** Violating a `requires` clause when calling `Point(...)` or mutating `p.x = -1.0` raises `PreconditionError`.
+- **Runtime invariant enforcement:** Violating a `requires` clause when calling `Point(...)`, mutating `p.x = -1.0`, or mutating fields inside a method raises `PreconditionError`.
 - **Shared mutable references:** Struct instances behave as mutable references when passed to functions or nested inside collections.
