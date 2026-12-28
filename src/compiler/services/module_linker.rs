@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use crate::compiler::domain::entities::ast::{
-    ASTNode, Expression, FunctionContracts, Program, Spanned, StructMethod,
+    ASTNode, EnumVariantDef, Expression, FunctionContracts, MatchArm, MatchPattern, Program,
+    Spanned, StructMethod,
 };
 use crate::compiler::domain::exceptions::compile_error::CompileError;
 use crate::compiler::ports::source_reader::SourceReader;
@@ -15,6 +16,7 @@ struct LoadedModule {
     exports_fns: HashSet<String>,
     exports_vars: HashSet<String>,
     exports_structs: HashSet<String>,
+    exports_enums: HashSet<String>,
 }
 
 struct ModuleRewriter {
@@ -117,7 +119,7 @@ impl<'a> ModuleLinker<'a> {
         let module_id = self.next_module_id;
         self.next_module_id += 1;
 
-        let (exports_fns, exports_vars, exports_structs) =
+        let (exports_fns, exports_vars, exports_structs, exports_enums) =
             collect_top_level_exports(&program.statements);
         let rewritten = self.process_unit(Some(&canonical), program, Some(module_id))?;
         self.visiting.pop();
@@ -128,6 +130,7 @@ impl<'a> ModuleLinker<'a> {
             exports_fns,
             exports_vars,
             exports_structs,
+            exports_enums,
         };
         self.loaded.insert(canonical, info.clone());
         Ok(info)
@@ -145,7 +148,8 @@ impl<'a> ModuleLinker<'a> {
         let mut struct_map: HashMap<String, String> = HashMap::new();
 
         if let Some(id) = module_id {
-            let (own_fns, own_vars, own_structs) = collect_top_level_exports(&program.statements);
+            let (own_fns, own_vars, own_structs, own_enums) =
+                collect_top_level_exports(&program.statements);
             for fn_name in own_fns {
                 fn_map.insert(fn_name.clone(), mangle(id, &fn_name));
             }
@@ -156,6 +160,11 @@ impl<'a> ModuleLinker<'a> {
                 let mangled = mangle(id, &s_name);
                 struct_map.insert(s_name.clone(), mangled.clone());
                 fn_map.insert(s_name, mangled);
+            }
+            for e_name in own_enums {
+                let mangled = mangle(id, &e_name);
+                struct_map.insert(e_name.clone(), mangled.clone());
+                var_map.insert(e_name, mangled);
             }
         }
 
@@ -189,6 +198,10 @@ impl<'a> ModuleLinker<'a> {
                                 let mangled = mangle(loaded.id, orig_name);
                                 struct_map.insert(local_name.clone(), mangled.clone());
                                 fn_map.insert(local_name, mangled);
+                            } else if loaded.exports_enums.contains(orig_name) {
+                                let mangled = mangle(loaded.id, orig_name);
+                                struct_map.insert(local_name.clone(), mangled.clone());
+                                var_map.insert(local_name, mangled);
                             } else {
                                 return Err(CompileError::type_error(
                                     format!(
@@ -397,6 +410,83 @@ impl ModuleRewriter {
                     fields: new_fields,
                     invariants: new_invariants,
                     methods: new_methods,
+                }
+            }
+            ASTNode::EnumDef { name, variants } => {
+                if !is_top_level {
+                    return Err(CompileError::type_error(
+                        "enum definitions are only allowed at module top level.",
+                        span,
+                    ));
+                }
+                let new_variants = variants
+                    .into_iter()
+                    .map(|v| EnumVariantDef {
+                        name: v.name,
+                        payload_types: v
+                            .payload_types
+                            .into_iter()
+                            .map(|pt| rewrite_type_str(&pt, &self.struct_map))
+                            .collect(),
+                    })
+                    .collect();
+                let renamed = if let Some(prefix) = &self.module_prefix {
+                    format!("{}{}", prefix, name)
+                } else {
+                    name
+                };
+                ASTNode::EnumDef {
+                    name: renamed,
+                    variants: new_variants,
+                }
+            }
+            ASTNode::Match { subject, arms } => {
+                let new_subject = self.rewrite_expr(subject, shadowed)?;
+                let mut new_arms = Vec::with_capacity(arms.len());
+                for arm in arms {
+                    let mut arm_shadow = shadowed.clone();
+                    let new_pattern = match arm.pattern {
+                        MatchPattern::EnumVariant {
+                            enum_name,
+                            variant,
+                            bindings,
+                        } => {
+                            let resolved_enum = if !shadowed.contains(&enum_name) {
+                                self.var_map.get(&enum_name).cloned().unwrap_or(enum_name)
+                            } else {
+                                enum_name
+                            };
+                            for b in &bindings {
+                                if b != "_" {
+                                    arm_shadow.insert(b.clone());
+                                }
+                            }
+                            MatchPattern::EnumVariant {
+                                enum_name: resolved_enum,
+                                variant,
+                                bindings,
+                            }
+                        }
+                        MatchPattern::Some { ref binding }
+                        | MatchPattern::Ok { ref binding }
+                        | MatchPattern::Err { ref binding } => {
+                            if binding != "_" {
+                                arm_shadow.insert(binding.clone());
+                            }
+                            arm.pattern
+                        }
+                        other => other,
+                    };
+                    let new_body = self.rewrite_block(arm.body, &arm_shadow)?;
+                    new_arms.push(MatchArm {
+                        pattern: new_pattern,
+                        body: new_body,
+                        span: arm.span,
+                    });
+                }
+                ASTNode::Match {
+                    subject: new_subject,
+                    arms: new_arms,
                 }
             }
             ASTNode::If {
@@ -617,7 +707,9 @@ impl ModuleRewriter {
                 if let Expression::Variable(alias) = &object.node {
                     if !shadowed.contains(alias) {
                         if let Some(module) = self.modules.get(alias) {
-                            if module.exports_vars.contains(&member) {
+                            if module.exports_vars.contains(&member)
+                                || module.exports_enums.contains(&member)
+                            {
                                 return Ok(Spanned::new(
                                     Expression::Variable(mangle(module.id, &member)),
                                     span,
@@ -698,10 +790,16 @@ fn mangle(module_id: usize, name: &str) -> String {
 
 fn collect_top_level_exports(
     statements: &[Spanned<ASTNode>],
-) -> (HashSet<String>, HashSet<String>, HashSet<String>) {
+) -> (
+    HashSet<String>,
+    HashSet<String>,
+    HashSet<String>,
+    HashSet<String>,
+) {
     let mut fns = HashSet::new();
     let mut vars = HashSet::new();
     let mut structs = HashSet::new();
+    let mut enums = HashSet::new();
     for stmt in statements {
         match &stmt.node {
             ASTNode::FunctionDef { name, .. } => {
@@ -713,10 +811,13 @@ fn collect_top_level_exports(
             ASTNode::StructDef { name, .. } => {
                 structs.insert(name.clone());
             }
+            ASTNode::EnumDef { name, .. } => {
+                enums.insert(name.clone());
+            }
             _ => {}
         }
     }
-    (fns, vars, structs)
+    (fns, vars, structs, enums)
 }
 
 fn rewrite_type_str(raw: &str, struct_map: &HashMap<String, String>) -> String {
@@ -798,6 +899,28 @@ fn collect_local_assignments(statements: &[Spanned<ASTNode>], out: &mut HashSet<
                 }
             }
             ASTNode::While { body, .. } => collect_local_assignments(body, out),
+            ASTNode::Match { arms, .. } => {
+                for arm in arms {
+                    match &arm.pattern {
+                        MatchPattern::EnumVariant { bindings, .. } => {
+                            for b in bindings {
+                                if b != "_" {
+                                    out.insert(b.clone());
+                                }
+                            }
+                        }
+                        MatchPattern::Some { binding }
+                        | MatchPattern::Ok { binding }
+                        | MatchPattern::Err { binding } => {
+                            if binding != "_" {
+                                out.insert(binding.clone());
+                            }
+                        }
+                        _ => {}
+                    }
+                    collect_local_assignments(&arm.body, out);
+                }
+            }
             _ => {}
         }
     }

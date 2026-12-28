@@ -100,6 +100,44 @@ pub struct RuntimeStructMethod {
     pub body: Vec<Instruction>,
 }
 
+/// Variant declaration inside a runtime `EnumRecord`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeEnumVariant {
+    pub name: String,
+    pub payload_types: Vec<String>,
+}
+
+/// Pattern matched by a `case` arm at runtime.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RuntimeMatchPattern {
+    EnumVariant {
+        enum_name: String,
+        variant: String,
+        bindings: Vec<String>,
+    },
+    None,
+    Some {
+        binding: String,
+    },
+    Ok {
+        binding: String,
+    },
+    Err {
+        binding: String,
+    },
+    BoolLiteral(bool),
+    IntLiteral(i64),
+    StrLiteral(String),
+    Wildcard,
+}
+
+/// Runtime `case` arm inside `Instruction::Match`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuntimeMatchArm {
+    pub pattern: RuntimeMatchPattern,
+    pub body: Vec<Instruction>,
+}
+
 /// Executable runtime instructions decoupled from compiler AST types.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Instruction {
@@ -132,6 +170,14 @@ pub enum Instruction {
         fields: Vec<RuntimeParam>,
         invariants: Vec<EvalExpr>,
         methods: Vec<RuntimeStructMethod>,
+    },
+    EnumDef {
+        name: String,
+        variants: Vec<RuntimeEnumVariant>,
+    },
+    Match {
+        subject: EvalExpr,
+        arms: Vec<RuntimeMatchArm>,
     },
     If {
         branches: Vec<(EvalExpr, Vec<Instruction>)>,

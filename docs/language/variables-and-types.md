@@ -25,6 +25,7 @@ printf(greeting)
 | `dict[K, V]` | Homogeneous typed mutable dictionary | `{"a": 1}` | `<class 'dict'>` |
 | `Option[T]` | Safe nullable wrapper (`T` or `None`) | `None` | `<class 'None'>` / `<class 'T'>` |
 | `Result[T, E]` | Checked success/error wrapper (`Ok` / `Err`) | `Ok(1)` / `Err("no")` | `<class 'Result[int, str]'>` |
+| `enum Name` | Algebraic sum type with unit/payload variants | `Color.Red` | `<class 'Color'>` |
 
 ## Variable Declarations
 

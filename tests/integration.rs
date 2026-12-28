@@ -2786,3 +2786,203 @@ fn test_struct_method_static_and_runtime_errors() {
     .expect_err("mutating list field past invariant inside method must raise PreconditionError");
     assert!(inv_err.to_string().contains("PreconditionError"));
 }
+
+#[test]
+fn test_enum_sum_types_exhaustive_match_and_imports() {
+    let dir = TempTestDir::new("enum_match");
+    dir.write(
+        "shapes.mofo",
+        "\
+enum Color:
+    Red
+    Green
+    Blue
+
+enum Shape:
+    Point
+    Circle(float)
+    Rect(float, float)
+
+def area(s: Shape) -> float:
+    match s:
+        case Shape.Point:
+            return 0.0
+        case Shape.Circle(r):
+            return 3.0 * r * r
+        case Shape.Rect(w, h):
+            return w * h
+",
+    );
+    let main_file = dir.write(
+        "main.mofo",
+        "\
+from shapes import Color, Shape, area
+
+c: Color = Color.Green
+s1: Shape = Shape.Circle(2.0)
+s2: Shape = Shape.Rect(3.0, 5.0)
+printf(c)
+printf(s1)
+printf(c == Color.Green)
+printf(area(Shape.Point))
+printf(area(s1))
+printf(area(s2))
+
+def describe_opt(o: Option[int]) -> str:
+    match o:
+        case Some(v):
+            return formatf(\"some:{}\", v)
+        case None:
+            return \"none\"
+
+def describe_res(r: Result[int, str]) -> str:
+    match r:
+        case Ok(v):
+            return formatf(\"ok:{}\", v)
+        case Err(e):
+            return formatf(\"err:{}\", e)
+
+def classify_int(n: int) -> str:
+    match n:
+        case -1:
+            return \"neg_one\"
+        case 0:
+            return \"zero\"
+        case _:
+            return \"other\"
+
+printf(describe_opt(11))
+printf(describe_opt(None))
+printf(describe_res(Ok(7)))
+printf(describe_res(Err(\"boom\")))
+printf(classify_int(-1))
+printf(classify_int(9))
+
+def test_match_bool_str_and_loops():
+    flag: bool = True
+    out: str = \"\"
+    match flag:
+        case True:
+            out = \"yes\"
+        case False:
+            out = \"no\"
+    assertf(out == \"yes\")
+
+    total: int = 0
+    for i in rangef(4):
+        match i:
+            case 2:
+                continue
+            case _:
+                total += i
+    assertf(total == 4)
+",
+    );
+
+    let bin = env!("CARGO_BIN_EXE_mofo");
+    let run_out = Command::new(bin)
+        .arg("--json")
+        .arg(&main_file)
+        .output()
+        .expect("run enum/match program");
+    assert!(
+        run_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&run_out.stdout);
+    assert!(
+        stdout.contains("\"output\":[\"__m0__Color.Green\",\"__m0__Shape.Circle(2.0)\",\"True\",\"0.0\",\"12.0\",\"15.0\",\"some:11\",\"none\",\"ok:7\",\"err:boom\",\"neg_one\",\"other\"]"),
+        "unexpected stdout: {}",
+        stdout
+    );
+
+    let test_out = Command::new(bin)
+        .arg("--json")
+        .arg("test")
+        .arg(&main_file)
+        .output()
+        .expect("run mofo test on enum/match");
+    assert!(
+        test_out.status.success(),
+        "mofo test failed: stdout={}",
+        String::from_utf8_lossy(&test_out.stdout)
+    );
+}
+
+#[test]
+fn test_enum_and_match_static_errors() {
+    let cases = vec![
+        (
+            "enum E:\n    A\n    B\nx: E = E.A\nmatch x:\n    case E.A:\n        pass",
+            "Non-exhaustive match on enum 'E': missing variant(s) B.",
+        ),
+        (
+            "enum E:\n    A\n    A",
+            "Duplicate variant 'A' in enum 'E'.",
+        ),
+        (
+            "struct S:\n    x: int\nenum S:\n    A",
+            "Duplicate type definition 'S'.",
+        ),
+        (
+            "enum E:\n    A(int)\nx: E = E.A",
+            "E.A() expects 1 argument(s), got 0.",
+        ),
+        (
+            "enum E:\n    A\nx: E = E.A(1)",
+            "E.A() expected 0 argument(s), got 1.",
+        ),
+        (
+            "enum E:\n    A(int)\nx: E = E.A(\"bad\")",
+            "Type mismatch for argument 1 of E.A: expected 'int', got 'str'.",
+        ),
+        (
+            "enum E:\n    A(int, int)\nx: E = E.A(1, 2)\nmatch x:\n    case E.A(a, a):\n        pass",
+            "Duplicate binding 'a' in match pattern.",
+        ),
+        (
+            "enum E:\n    A\nx: E = E.A\nmatch x:\n    case E.A:\n        pass\n    case E.A:\n        pass",
+            "Duplicate match arm for 'E.A'.",
+        ),
+        (
+            "enum E:\n    A\nx: E = E.A\nmatch x:\n    case _:\n        pass\n    case E.A:\n        pass",
+            "Unreachable match arm after wildcard 'case _:'.",
+        ),
+        (
+            "o: Option[int] = 1\nmatch o:\n    case Some(v):\n        printf(v)",
+            "Non-exhaustive match on 'Option[int]': missing None.",
+        ),
+        (
+            "r: Result[int, str] = Ok(1)\nmatch r:\n    case Ok(v):\n        printf(v)",
+            "Non-exhaustive match on 'Result[int, str]': missing Err(...).",
+        ),
+        (
+            "b: bool = True\nmatch b:\n    case True:\n        pass",
+            "Non-exhaustive match on 'bool': missing True/False",
+        ),
+        (
+            "n: int = 1\nmatch n:\n    case 1:\n        pass",
+            "Non-exhaustive match on 'int': add a wildcard 'case _:' arm.",
+        ),
+        (
+            "s: str = \"a\"\nmatch s:\n    case \"a\":\n        pass",
+            "Non-exhaustive match on 'str': add a wildcard 'case _:' arm.",
+        ),
+        (
+            "def f(x: float):\n    match x:\n        case _:\n            pass",
+            "Match subject type 'float' does not support pattern matching",
+        ),
+    ];
+
+    for (src, expected_msg) in cases {
+        let err = run_source_captured(src).expect_err("invalid enum/match must fail statically");
+        assert!(
+            err.to_string().contains(expected_msg),
+            "source `{}` produced `{}` without `{}`",
+            src,
+            err,
+            expected_msg
+        );
+    }
+}

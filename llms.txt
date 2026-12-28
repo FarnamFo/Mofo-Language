@@ -1,13 +1,15 @@
 # mofo@0.6.0 | AI-SPEC (indent=4sp;NO tabs;comments=#)
 
 ## TYPES
-T := str | int(i64) | float(f64) | bool(True|False) | type | list[T] | dict[K,V] | Option[T] | Result[T,E] | StructName
+T := str | int(i64) | float(f64) | bool(True|False) | type | list[T] | dict[K,V] | Option[T] | Result[T,E] | StructName | EnumName
 K := str|int|bool; empty `[]`/`{}` require typed target; `None` matches Option[T]; `Ok(v)`/`Err(e)` match Result[T,E]; list/dict/struct=mut_ref; str=immut
 
 ## GRAMMAR
 Decl    := id ":" T "=" Expr                      # :T MANDATORY on init
 Assign  := (id | Expr"["Expr"]" | Expr"."id) ("="|"+="|"-="|"*="|"/="| "//="|"%="|"**=") Expr
 Struct  := "struct" id ":" NL IND (id ":" T | "requires" BoolExpr | "def" id "(self" ("," id":"T)* ")" ["->" T] ":" Block)+ DED  # ctor Name(f1,...); inv on ctor/mut/method
+Enum    := "enum" id ":" NL IND (id ["(" T ("," T)* ")"] NL)+ DED  # Enum.Var | Enum.Var(args)
+Match   := "match" Expr ":" NL IND ("case" Pat ":" Block)+ DED     # static exhaustiveness; Pat := Enum.Var[(ids)]|Some(id)|None|Ok(id)|Err(id)|lit|_
 If      := "if" Expr ":" NL Block ("elif" Expr ":" NL Block)* ("else:" NL Block)?
 While   := "while" Expr ":" NL Block
 ForRng  := "for" id "in" "rangef(" Expr ("," Expr ("," Expr)?)? "):" NL Block

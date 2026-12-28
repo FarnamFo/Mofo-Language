@@ -160,6 +160,14 @@ impl PartialEq for ResultData {
     }
 }
 
+/// Tagged `enum` sum-type value carrying optional positional payload fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumData {
+    pub enum_name: String,
+    pub variant: String,
+    pub payload: Vec<Value>,
+}
+
 /// Runtime value stored in variables and produced by expressions.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -173,6 +181,7 @@ pub enum Value {
     Dict(DictData),
     Result(ResultData),
     Struct(StructData),
+    Enum(EnumData),
 }
 
 impl Value {
@@ -234,6 +243,7 @@ impl Value {
                 ),
             },
             Self::Struct(s) => DataType::Struct(s.struct_name.clone()),
+            Self::Enum(e) => DataType::Enum(e.enum_name.clone()),
         }
     }
 
@@ -244,7 +254,7 @@ impl Value {
             Self::Int(n) => *n != 0,
             Self::Float(n) => *n != 0.0,
             Self::Str(s) => !s.is_empty(),
-            Self::Type(_) | Self::Struct(_) | Self::Result(_) => true,
+            Self::Type(_) | Self::Struct(_) | Self::Result(_) | Self::Enum(_) => true,
             Self::None => false,
             Self::List(list) => !list.items.lock().expect("list lock poisoned").is_empty(),
             Self::Dict(dict) => !dict.inner.lock().expect("dict lock poisoned").order.is_empty(),
@@ -458,6 +468,20 @@ impl fmt::Display for Value {
                     fmt_repr(val, f)?;
                 }
                 f.write_str(")")
+            }
+            Self::Enum(e) => {
+                write!(f, "{}.{}", e.enum_name, e.variant)?;
+                if !e.payload.is_empty() {
+                    f.write_str("(")?;
+                    for (i, val) in e.payload.iter().enumerate() {
+                        if i > 0 {
+                            f.write_str(", ")?;
+                        }
+                        fmt_repr(val, f)?;
+                    }
+                    f.write_str(")")?;
+                }
+                Ok(())
             }
         }
     }

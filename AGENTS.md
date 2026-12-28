@@ -19,6 +19,7 @@ Mofo is a **statically typed**, **Python-inspired**, **indentation-scoped** inte
 - `Option[T]` — explicit nullable wrapper accepting `None` or `T` (`Option[int]`, `Option[str]`); `TypeCheckerService` rejects using `Option[T]` as `T` unless narrowed (`if x != None:`, early-exit guard `if x == None: return`, `requires x != None`) or unwrapped via `unwrapf`
 - `Result[T, E]` — checked error-handling wrapper (`Ok(val)` / `Err(err)`); inspect with `is_okf(r)` / `is_errf(r)` (with flow-sensitive narrowing in `if`/`else`/early-exit guards/`requires`) and extract via `unwrap_okf(r[, default])` / `unwrap_errf(r)`
 - `struct Name:` — top-level typed data record with fields (`field: T`), optional `requires` invariants checked at construction (`Name(...)`), field mutation (`p.field = v`), and methods (`def m(self, ...)`) checked after mutation
+- `enum Name:` — top-level algebraic sum type with unit (`Red`) and payload (`Circle(float)`) variants (`Enum.Variant` / `Enum.Variant(args)`) matched exhaustively with `match expr:` / `case Pattern:`
 
 > **Important:** Empty literals `[]` and `{}` require an explicit typed target (`xs: list[int] = []`, `d: dict[str, int] = {}`, or typed return/parameter); untyped `printf([])` or `printf({})` fails static type checking.
 
@@ -45,6 +46,7 @@ items[-1] += 10
 
 ### Control Flow (Spaces Only — No Tabs)
 - `if <cond>:` / `elif <cond>:` / `else:`
+- `match <expr>:` / `case <pattern>:` (exhaustive over `enum`, `Option[T]`, `Result[T, E]`, `bool`, or primitives with `case _:`)
 - `while <cond>:`
 - `for i in rangef(stop):` / `rangef(start, stop[, step]):`
 - `for item in items:` (supports `list[T]`, `dict[K, V]` keys, and `str`)

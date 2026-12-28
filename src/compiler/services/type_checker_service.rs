@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::compiler::domain::entities::ast::{
-    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, FunctionContracts, Parameter, Program,
-    Spanned, StructMethod, UnaryOp,
+    ASTNode, BinaryOp, BuiltinFn, CompareOp, EnumVariantDef, Expression, FunctionContracts,
+    MatchArm, MatchPattern, Parameter, Program, Spanned, StructMethod, UnaryOp,
 };
 use crate::compiler::domain::entities::token::Span;
 use crate::compiler::domain::exceptions::compile_error::CompileError;
@@ -73,6 +73,12 @@ struct StructSig {
     methods: HashMap<String, FunctionSig>,
 }
 
+#[derive(Debug, Clone)]
+struct EnumSig {
+    variant_order: Vec<String>,
+    variants: HashMap<String, Vec<DataType>>,
+}
+
 /// Static semantic & type checker running on the parsed AST before execution.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TypeCheckerService;
@@ -87,26 +93,43 @@ impl TypeCheckerService {
         let mut checker = TypeEnv::new();
 
         for stmt in &program.statements {
-            if let ASTNode::StructDef { name, .. } = &stmt.node {
-                if !checker.struct_names.insert(name.clone()) {
-                    return Err(CompileError::type_error(
-                        format!("Duplicate struct definition '{}'.", name),
-                        stmt.span,
-                    ));
+            match &stmt.node {
+                ASTNode::StructDef { name, .. } => {
+                    if checker.enum_names.contains(name) || !checker.struct_names.insert(name.clone()) {
+                        return Err(CompileError::type_error(
+                            format!("Duplicate type definition '{}'.", name),
+                            stmt.span,
+                        ));
+                    }
                 }
+                ASTNode::EnumDef { name, .. } => {
+                    if checker.struct_names.contains(name) || !checker.enum_names.insert(name.clone()) {
+                        return Err(CompileError::type_error(
+                            format!("Duplicate type definition '{}'.", name),
+                            stmt.span,
+                        ));
+                    }
+                }
+                _ => {}
             }
         }
 
         for stmt in &program.statements {
-            if let ASTNode::StructDef {
-                name,
-                fields,
-                methods,
-                ..
-            } = &stmt.node
-            {
-                let sig = checker.build_struct_signature(name, fields, methods, stmt.span)?;
-                checker.structs.insert(name.clone(), sig);
+            match &stmt.node {
+                ASTNode::StructDef {
+                    name,
+                    fields,
+                    methods,
+                    ..
+                } => {
+                    let sig = checker.build_struct_signature(name, fields, methods, stmt.span)?;
+                    checker.structs.insert(name.clone(), sig);
+                }
+                ASTNode::EnumDef { name, variants } => {
+                    let sig = checker.build_enum_signature(name, variants, stmt.span)?;
+                    checker.enums.insert(name.clone(), sig);
+                }
+                _ => {}
             }
         }
 
@@ -135,6 +158,8 @@ struct TypeEnv {
     functions: HashMap<String, FunctionSig>,
     structs: HashMap<String, StructSig>,
     struct_names: HashSet<String>,
+    enums: HashMap<String, EnumSig>,
+    enum_names: HashSet<String>,
     current_fn_name: Option<String>,
     current_return_type: Option<Option<DataType>>,
 }
@@ -148,14 +173,44 @@ impl TypeEnv {
             functions: HashMap::new(),
             structs: HashMap::new(),
             struct_names: HashSet::new(),
+            enums: HashMap::new(),
+            enum_names: HashSet::new(),
             current_fn_name: None,
             current_return_type: None,
         }
     }
 
     fn parse_type(&self, raw: &str, span: Option<Span>) -> Result<DataType, CompileError> {
-        DataType::from_str_with_structs(raw, &self.struct_names)
+        DataType::from_str_with_user_types(raw, &self.struct_names, &self.enum_names)
             .map_err(|msg| CompileError::type_error(msg, span))
+    }
+
+    fn build_enum_signature(
+        &self,
+        enum_name: &str,
+        variants: &[EnumVariantDef],
+        span: Option<Span>,
+    ) -> Result<EnumSig, CompileError> {
+        let mut variant_order = Vec::with_capacity(variants.len());
+        let mut parsed_variants = HashMap::new();
+        for variant in variants {
+            if parsed_variants.contains_key(&variant.name) {
+                return Err(CompileError::type_error(
+                    format!("Duplicate variant '{}' in enum '{}'.", variant.name, enum_name),
+                    span,
+                ));
+            }
+            let mut payload = Vec::with_capacity(variant.payload_types.len());
+            for pt in &variant.payload_types {
+                payload.push(self.parse_type(pt, span)?);
+            }
+            variant_order.push(variant.name.clone());
+            parsed_variants.insert(variant.name.clone(), payload);
+        }
+        Ok(EnumSig {
+            variant_order,
+            variants: parsed_variants,
+        })
     }
 
     fn build_struct_signature(
@@ -595,6 +650,21 @@ impl TypeEnv {
                 }
                 Ok(())
             }
+            ASTNode::EnumDef { name, variants } => {
+                if self.locals.is_some() {
+                    return Err(CompileError::type_error(
+                        "enum definitions are only allowed at module top level.",
+                        stmt.span,
+                    ));
+                }
+                if !self.enums.contains_key(name) {
+                    self.enum_names.insert(name.clone());
+                    let sig = self.build_enum_signature(name, variants, stmt.span)?;
+                    self.enums.insert(name.clone(), sig);
+                }
+                Ok(())
+            }
+            ASTNode::Match { subject, arms } => self.check_match(subject, arms, stmt.span),
             ASTNode::If {
                 branches,
                 else_body,
@@ -799,6 +869,426 @@ impl TypeEnv {
             )),
             ASTNode::Break | ASTNode::Continue | ASTNode::Pass => Ok(()),
         }
+    }
+
+    fn check_match(
+        &mut self,
+        subject: &Spanned<Expression>,
+        arms: &[MatchArm],
+        span: Option<Span>,
+    ) -> Result<(), CompileError> {
+        let subject_type = self.require_value(subject, None)?;
+        let mut has_wildcard = false;
+
+        match subject_type {
+            ExprType::Exact(DataType::Enum(ref enum_name)) => {
+                let enum_sig = self.enums.get(enum_name).cloned().ok_or_else(|| {
+                    CompileError::type_error(format!("Unknown enum '{}'.", enum_name), span)
+                })?;
+                let mut covered = HashSet::new();
+
+                for arm in arms {
+                    let arm_span = arm.span.or(span);
+                    if has_wildcard {
+                        return Err(CompileError::type_error(
+                            "Unreachable match arm after wildcard 'case _:'.",
+                            arm_span,
+                        ));
+                    }
+                    match &arm.pattern {
+                        MatchPattern::Wildcard => {
+                            has_wildcard = true;
+                            self.check_match_arm_body(&arm.body, Vec::new())?;
+                        }
+                        MatchPattern::EnumVariant {
+                            enum_name: pat_enum,
+                            variant,
+                            bindings,
+                        } => {
+                            if pat_enum != enum_name {
+                                return Err(CompileError::type_error(
+                                    format!(
+                                        "Pattern '{}.{}' does not match subject type '{}'.",
+                                        pat_enum, variant, enum_name
+                                    ),
+                                    arm_span,
+                                ));
+                            }
+                            let Some(payload_dts) = enum_sig.variants.get(variant) else {
+                                return Err(CompileError::type_error(
+                                    format!("Enum '{}' has no variant '{}'.", enum_name, variant),
+                                    arm_span,
+                                ));
+                            };
+                            if bindings.len() != payload_dts.len() {
+                                return Err(CompileError::type_error(
+                                    format!(
+                                        "Pattern '{}.{}' expected {} binding(s), got {}.",
+                                        enum_name,
+                                        variant,
+                                        payload_dts.len(),
+                                        bindings.len()
+                                    ),
+                                    arm_span,
+                                ));
+                            }
+                            if !covered.insert(variant.clone()) {
+                                return Err(CompileError::type_error(
+                                    format!(
+                                        "Duplicate match arm for '{}.{}'.",
+                                        enum_name, variant
+                                    ),
+                                    arm_span,
+                                ));
+                            }
+                            let arm_bindings = collect_unique_bindings(
+                                bindings.iter().zip(payload_dts.iter()),
+                                arm_span,
+                            )?;
+                            self.check_match_arm_body(&arm.body, arm_bindings)?;
+                        }
+                        _ => {
+                            return Err(CompileError::type_error(
+                                format!(
+                                    "Invalid match pattern for enum '{}' (expected '{}.Variant' or '_').",
+                                    enum_name, enum_name
+                                ),
+                                arm_span,
+                            ));
+                        }
+                    }
+                }
+
+                if !has_wildcard {
+                    let missing: Vec<&str> = enum_sig
+                        .variant_order
+                        .iter()
+                        .filter(|v| !covered.contains(*v))
+                        .map(String::as_str)
+                        .collect();
+                    if !missing.is_empty() {
+                        return Err(CompileError::type_error(
+                            format!(
+                                "Non-exhaustive match on enum '{}': missing variant(s) {}.",
+                                enum_name,
+                                missing.join(", ")
+                            ),
+                            span,
+                        ));
+                    }
+                }
+            }
+            ExprType::Exact(DataType::Option(ref inner)) => {
+                let mut covered_none = false;
+                let mut covered_some = false;
+
+                for arm in arms {
+                    let arm_span = arm.span.or(span);
+                    if has_wildcard {
+                        return Err(CompileError::type_error(
+                            "Unreachable match arm after wildcard 'case _:'.",
+                            arm_span,
+                        ));
+                    }
+                    match &arm.pattern {
+                        MatchPattern::Wildcard => {
+                            has_wildcard = true;
+                            self.check_match_arm_body(&arm.body, Vec::new())?;
+                        }
+                        MatchPattern::None => {
+                            if covered_none {
+                                return Err(CompileError::type_error(
+                                    "Duplicate match arm for 'None'.",
+                                    arm_span,
+                                ));
+                            }
+                            covered_none = true;
+                            self.check_match_arm_body(&arm.body, Vec::new())?;
+                        }
+                        MatchPattern::Some { binding } => {
+                            if covered_some {
+                                return Err(CompileError::type_error(
+                                    "Duplicate match arm for 'Some(...)'.",
+                                    arm_span,
+                                ));
+                            }
+                            covered_some = true;
+                            let mut bindings = Vec::new();
+                            if binding != "_" {
+                                bindings.push((binding.clone(), (**inner).clone()));
+                            }
+                            self.check_match_arm_body(&arm.body, bindings)?;
+                        }
+                        _ => {
+                            return Err(CompileError::type_error(
+                                format!(
+                                    "Invalid match pattern for 'Option[{}]' (expected 'Some(x)', 'None', or '_').",
+                                    inner
+                                ),
+                                arm_span,
+                            ));
+                        }
+                    }
+                }
+
+                if !has_wildcard {
+                    let mut missing = Vec::new();
+                    if !covered_none {
+                        missing.push("None");
+                    }
+                    if !covered_some {
+                        missing.push("Some(...)");
+                    }
+                    if !missing.is_empty() {
+                        return Err(CompileError::type_error(
+                            format!(
+                                "Non-exhaustive match on 'Option[{}]': missing {}.",
+                                inner,
+                                missing.join(", ")
+                            ),
+                            span,
+                        ));
+                    }
+                }
+            }
+            ExprType::Exact(DataType::Result(ref ok_dt, ref err_dt)) => {
+                let mut covered_ok = false;
+                let mut covered_err = false;
+
+                for arm in arms {
+                    let arm_span = arm.span.or(span);
+                    if has_wildcard {
+                        return Err(CompileError::type_error(
+                            "Unreachable match arm after wildcard 'case _:'.",
+                            arm_span,
+                        ));
+                    }
+                    match &arm.pattern {
+                        MatchPattern::Wildcard => {
+                            has_wildcard = true;
+                            self.check_match_arm_body(&arm.body, Vec::new())?;
+                        }
+                        MatchPattern::Ok { binding } => {
+                            if covered_ok {
+                                return Err(CompileError::type_error(
+                                    "Duplicate match arm for 'Ok(...)'.",
+                                    arm_span,
+                                ));
+                            }
+                            covered_ok = true;
+                            let mut bindings = Vec::new();
+                            if binding != "_" {
+                                bindings.push((binding.clone(), (**ok_dt).clone()));
+                            }
+                            self.check_match_arm_body(&arm.body, bindings)?;
+                        }
+                        MatchPattern::Err { binding } => {
+                            if covered_err {
+                                return Err(CompileError::type_error(
+                                    "Duplicate match arm for 'Err(...)'.",
+                                    arm_span,
+                                ));
+                            }
+                            covered_err = true;
+                            let mut bindings = Vec::new();
+                            if binding != "_" {
+                                bindings.push((binding.clone(), (**err_dt).clone()));
+                            }
+                            self.check_match_arm_body(&arm.body, bindings)?;
+                        }
+                        _ => {
+                            return Err(CompileError::type_error(
+                                format!(
+                                    "Invalid match pattern for 'Result[{}, {}]' (expected 'Ok(x)', 'Err(e)', or '_').",
+                                    ok_dt, err_dt
+                                ),
+                                arm_span,
+                            ));
+                        }
+                    }
+                }
+
+                if !has_wildcard {
+                    let mut missing = Vec::new();
+                    if !covered_ok {
+                        missing.push("Ok(...)");
+                    }
+                    if !covered_err {
+                        missing.push("Err(...)");
+                    }
+                    if !missing.is_empty() {
+                        return Err(CompileError::type_error(
+                            format!(
+                                "Non-exhaustive match on 'Result[{}, {}]': missing {}.",
+                                ok_dt,
+                                err_dt,
+                                missing.join(", ")
+                            ),
+                            span,
+                        ));
+                    }
+                }
+            }
+            ExprType::Exact(DataType::Bool) => {
+                let mut covered_true = false;
+                let mut covered_false = false;
+                for arm in arms {
+                    let arm_span = arm.span.or(span);
+                    if has_wildcard {
+                        return Err(CompileError::type_error(
+                            "Unreachable match arm after wildcard 'case _:'.",
+                            arm_span,
+                        ));
+                    }
+                    match arm.pattern {
+                        MatchPattern::Wildcard => {
+                            has_wildcard = true;
+                            self.check_match_arm_body(&arm.body, Vec::new())?;
+                        }
+                        MatchPattern::BoolLiteral(true) => {
+                            if covered_true {
+                                return Err(CompileError::type_error(
+                                    "Duplicate match arm for 'True'.",
+                                    arm_span,
+                                ));
+                            }
+                            covered_true = true;
+                            self.check_match_arm_body(&arm.body, Vec::new())?;
+                        }
+                        MatchPattern::BoolLiteral(false) => {
+                            if covered_false {
+                                return Err(CompileError::type_error(
+                                    "Duplicate match arm for 'False'.",
+                                    arm_span,
+                                ));
+                            }
+                            covered_false = true;
+                            self.check_match_arm_body(&arm.body, Vec::new())?;
+                        }
+                        _ => {
+                            return Err(CompileError::type_error(
+                                "Invalid match pattern for 'bool' (expected 'True', 'False', or '_').",
+                                arm_span,
+                            ));
+                        }
+                    }
+                }
+                if !has_wildcard && (!covered_true || !covered_false) {
+                    return Err(CompileError::type_error(
+                        "Non-exhaustive match on 'bool': missing True/False (or 'case _:').",
+                        span,
+                    ));
+                }
+            }
+            ExprType::Exact(DataType::Int) => {
+                let mut seen_ints = HashSet::new();
+                for arm in arms {
+                    let arm_span = arm.span.or(span);
+                    if has_wildcard {
+                        return Err(CompileError::type_error(
+                            "Unreachable match arm after wildcard 'case _:'.",
+                            arm_span,
+                        ));
+                    }
+                    match arm.pattern {
+                        MatchPattern::Wildcard => {
+                            has_wildcard = true;
+                            self.check_match_arm_body(&arm.body, Vec::new())?;
+                        }
+                        MatchPattern::IntLiteral(n) => {
+                            if !seen_ints.insert(n) {
+                                return Err(CompileError::type_error(
+                                    format!("Duplicate match arm for '{}'.", n),
+                                    arm_span,
+                                ));
+                            }
+                            self.check_match_arm_body(&arm.body, Vec::new())?;
+                        }
+                        _ => {
+                            return Err(CompileError::type_error(
+                                "Invalid match pattern for 'int' (expected integer literal or '_').",
+                                arm_span,
+                            ));
+                        }
+                    }
+                }
+                if !has_wildcard {
+                    return Err(CompileError::type_error(
+                        "Non-exhaustive match on 'int': add a wildcard 'case _:' arm.",
+                        span,
+                    ));
+                }
+            }
+            ExprType::Exact(DataType::Str) => {
+                let mut seen_strs = HashSet::new();
+                for arm in arms {
+                    let arm_span = arm.span.or(span);
+                    if has_wildcard {
+                        return Err(CompileError::type_error(
+                            "Unreachable match arm after wildcard 'case _:'.",
+                            arm_span,
+                        ));
+                    }
+                    match &arm.pattern {
+                        MatchPattern::Wildcard => {
+                            has_wildcard = true;
+                            self.check_match_arm_body(&arm.body, Vec::new())?;
+                        }
+                        MatchPattern::StrLiteral(s) => {
+                            if !seen_strs.insert(s.clone()) {
+                                return Err(CompileError::type_error(
+                                    format!("Duplicate match arm for \"{}\".", s),
+                                    arm_span,
+                                ));
+                            }
+                            self.check_match_arm_body(&arm.body, Vec::new())?;
+                        }
+                        _ => {
+                            return Err(CompileError::type_error(
+                                "Invalid match pattern for 'str' (expected string literal or '_').",
+                                arm_span,
+                            ));
+                        }
+                    }
+                }
+                if !has_wildcard {
+                    return Err(CompileError::type_error(
+                        "Non-exhaustive match on 'str': add a wildcard 'case _:' arm.",
+                        span,
+                    ));
+                }
+            }
+            ExprType::Dynamic => {
+                for arm in arms {
+                    self.check_match_arm_body(&arm.body, Vec::new())?;
+                }
+            }
+            other => {
+                return Err(CompileError::type_error(
+                    format!(
+                        "Match subject type '{}' does not support pattern matching; expected enum, Option, Result, bool, int, or str.",
+                        other.label()
+                    ),
+                    subject.span.or(span),
+                ));
+            }
+        }
+
+        Ok(())
+    }
+
+    fn check_match_arm_body(
+        &mut self,
+        body: &[Spanned<ASTNode>],
+        bindings: Vec<(String, DataType)>,
+    ) -> Result<(), CompileError> {
+        let snap = self.snapshot_scope();
+        for (name, dt) in bindings {
+            self.declare_var(name, dt);
+        }
+        let res = self.check_block(body);
+        self.restore_scope(snap);
+        res
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1166,6 +1656,30 @@ impl TypeEnv {
                 Ok(sig.return_type.map(ExprType::Exact))
             }
             Expression::MemberAccess { object, member } => {
+                if let Expression::Variable(e_name) = &object.node {
+                    if self.lookup_var(e_name).is_none() {
+                        if let Some(enum_sig) = self.enums.get(e_name) {
+                            let Some(payload) = enum_sig.variants.get(member) else {
+                                return Err(CompileError::type_error(
+                                    format!("Enum '{}' has no variant '{}'.", e_name, member),
+                                    expr.span,
+                                ));
+                            };
+                            if !payload.is_empty() {
+                                return Err(CompileError::type_error(
+                                    format!(
+                                        "{}.{}() expects {} argument(s), got 0.",
+                                        e_name,
+                                        member,
+                                        payload.len()
+                                    ),
+                                    expr.span,
+                                ));
+                            }
+                            return Ok(Some(ExprType::Exact(DataType::Enum(e_name.clone()))));
+                        }
+                    }
+                }
                 let obj_type = self.require_value(object, None)?;
                 match obj_type {
                     ExprType::Exact(DataType::Struct(s_name)) => {
@@ -1204,6 +1718,49 @@ impl TypeEnv {
                 method,
                 args,
             } => {
+                if let Expression::Variable(e_name) = &object.node {
+                    if self.lookup_var(e_name).is_none() {
+                        if let Some(enum_sig) = self.enums.get(e_name).cloned() {
+                            let Some(payload_dts) = enum_sig.variants.get(method) else {
+                                return Err(CompileError::type_error(
+                                    format!("Enum '{}' has no variant '{}'.", e_name, method),
+                                    expr.span,
+                                ));
+                            };
+                            if args.len() != payload_dts.len() {
+                                return Err(CompileError::type_error(
+                                    format!(
+                                        "{}.{}() expected {} argument(s), got {}.",
+                                        e_name,
+                                        method,
+                                        payload_dts.len(),
+                                        args.len()
+                                    ),
+                                    expr.span,
+                                ));
+                            }
+                            for (idx, (arg_expr, expected_dt)) in
+                                args.iter().zip(payload_dts.iter()).enumerate()
+                            {
+                                let actual = self.require_value(arg_expr, Some(expected_dt))?;
+                                if !actual.matches_expected(expected_dt) {
+                                    return Err(CompileError::type_error(
+                                        format!(
+                                            "Type mismatch for argument {} of {}.{}: expected '{}', got '{}'.",
+                                            idx + 1,
+                                            e_name,
+                                            method,
+                                            expected_dt,
+                                            actual.label()
+                                        ),
+                                        arg_expr.span.or(expr.span),
+                                    ));
+                                }
+                            }
+                            return Ok(Some(ExprType::Exact(DataType::Enum(e_name.clone()))));
+                        }
+                    }
+                }
                 let obj_type = self.require_value(object, None)?;
                 match obj_type {
                     ExprType::Exact(DataType::Struct(s_name)) => {
@@ -2301,6 +2858,27 @@ fn is_negative_int_literal(expr: &Spanned<Expression>) -> bool {
     }
 }
 
+fn collect_unique_bindings<'a>(
+    pairs: impl Iterator<Item = (&'a String, &'a DataType)>,
+    span: Option<Span>,
+) -> Result<Vec<(String, DataType)>, CompileError> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for (name, dt) in pairs {
+        if name == "_" {
+            continue;
+        }
+        if !seen.insert(name.clone()) {
+            return Err(CompileError::type_error(
+                format!("Duplicate binding '{}' in match pattern.", name),
+                span,
+            ));
+        }
+        out.push((name.clone(), dt.clone()));
+    }
+    Ok(out)
+}
+
 fn block_definitely_returns(body: &[Spanned<ASTNode>]) -> bool {
     body.iter().any(statement_definitely_returns)
 }
@@ -2316,6 +2894,9 @@ fn statement_definitely_returns(stmt: &Spanned<ASTNode>) -> bool {
                 .iter()
                 .all(|(_, branch_body)| block_definitely_returns(branch_body))
                 && block_definitely_returns(else_stmts)
+        }
+        ASTNode::Match { arms, .. } => {
+            !arms.is_empty() && arms.iter().all(|arm| block_definitely_returns(&arm.body))
         }
         _ => false,
     }
@@ -2336,6 +2917,9 @@ fn statement_definitely_exits(stmt: &Spanned<ASTNode>) -> bool {
                 .iter()
                 .all(|(_, branch_body)| block_definitely_exits(branch_body))
                 && block_definitely_exits(else_stmts)
+        }
+        ASTNode::Match { arms, .. } => {
+            !arms.is_empty() && arms.iter().all(|arm| block_definitely_exits(&arm.body))
         }
         _ => false,
     }

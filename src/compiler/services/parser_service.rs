@@ -1,6 +1,6 @@
 use crate::compiler::domain::entities::ast::{
-    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, FunctionContracts, Parameter, Program,
-    Spanned, StructMethod, UnaryOp,
+    ASTNode, BinaryOp, BuiltinFn, CompareOp, EnumVariantDef, Expression, FunctionContracts,
+    MatchArm, MatchPattern, Parameter, Program, Spanned, StructMethod, UnaryOp,
 };
 use crate::compiler::domain::entities::token::{Span, SpannedToken, Token};
 use crate::compiler::domain::exceptions::compile_error::CompileError;
@@ -139,6 +139,9 @@ impl<'a> ParseCursor<'a> {
                     | Token::KeywordFor
                     | Token::KeywordDef
                     | Token::KeywordStruct
+                    | Token::KeywordEnum
+                    | Token::KeywordMatch
+                    | Token::KeywordCase
                     | Token::KeywordReturn
                     | Token::KeywordBreak
                     | Token::KeywordContinue
@@ -200,6 +203,11 @@ impl<'a> ParseCursor<'a> {
             Some(Token::KeywordFor) => self.parse_for_statement()?,
             Some(Token::KeywordDef) => self.parse_function_def()?,
             Some(Token::KeywordStruct) => self.parse_struct_def()?,
+            Some(Token::KeywordEnum) => self.parse_enum_def()?,
+            Some(Token::KeywordMatch) => self.parse_match_statement()?,
+            Some(Token::KeywordCase) => {
+                return Err(self.error("'case' is only allowed inside a 'match' statement."));
+            }
             Some(Token::KeywordReturn) => self.parse_return_statement()?,
             Some(Token::KeywordBreak) => {
                 if self.loop_depth == 0 {
@@ -473,6 +481,233 @@ impl<'a> ParseCursor<'a> {
             invariants,
             methods,
         })
+    }
+
+    fn parse_enum_def(&mut self) -> Result<ASTNode, CompileError> {
+        self.consume(); // 'enum'
+        let Some(Token::Identifier(name)) = self.current_token() else {
+            return Err(self.error("Expected enum name after 'enum'."));
+        };
+        let enum_name = name.clone();
+        self.consume();
+
+        self.expect(&Token::Colon, "Expected ':' after enum name.")?;
+        self.expect(&Token::Newline, "Expected newline after ':'.")?;
+        self.skip_newlines();
+        self.expect(&Token::Indent, "Expected an indented block inside enum.")?;
+
+        let mut variants = Vec::new();
+        while let Some(token) = self.current_token() {
+            match token {
+                Token::Newline => {
+                    self.consume();
+                }
+                Token::Dedent | Token::Eof => break,
+                Token::Identifier(variant_name) => {
+                    let v_name = variant_name.clone();
+                    self.consume();
+                    let mut payload_types = Vec::new();
+                    if self.current_token() == Some(&Token::ParenOpen) {
+                        self.consume(); // '('
+                        if self.current_token() != Some(&Token::ParenClose) {
+                            loop {
+                                payload_types.push(self.parse_type_annotation(
+                                    "Expected payload field type inside enum variant.",
+                                )?);
+                                if self.current_token() == Some(&Token::Comma) {
+                                    self.consume();
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+                        self.expect(
+                            &Token::ParenClose,
+                            &format!("Expected ')' after enum variant '{}'.", v_name),
+                        )?;
+                    }
+                    self.consume_statement_end()?;
+                    variants.push(EnumVariantDef {
+                        name: v_name,
+                        payload_types,
+                    });
+                }
+                _ => {
+                    return Err(self.error(
+                        "Expected variant name ('Name' or 'Name(T, ...)') inside enum.",
+                    ));
+                }
+            }
+        }
+
+        if self.current_token() == Some(&Token::Dedent) {
+            self.consume();
+        }
+        if variants.is_empty() {
+            return Err(self.error(format!(
+                "Enum '{}' must declare at least one variant.",
+                enum_name
+            )));
+        }
+
+        Ok(ASTNode::EnumDef {
+            name: enum_name,
+            variants,
+        })
+    }
+
+    fn parse_match_statement(&mut self) -> Result<ASTNode, CompileError> {
+        self.consume(); // 'match'
+        let subject = self.parse_expression()?;
+        self.expect(&Token::Colon, "Expected ':' after match expression.")?;
+        self.expect(&Token::Newline, "Expected newline after ':'.")?;
+        self.skip_newlines();
+        self.expect(&Token::Indent, "Expected an indented block inside match.")?;
+
+        let mut arms = Vec::new();
+        while let Some(token) = self.current_token() {
+            match token {
+                Token::Newline => {
+                    self.consume();
+                }
+                Token::Dedent | Token::Eof => break,
+                Token::KeywordCase => {
+                    let arm_span = self.current_span();
+                    self.consume(); // 'case'
+                    let pattern = self.parse_match_pattern()?;
+                    let body = self.parse_block()?;
+                    arms.push(MatchArm {
+                        pattern,
+                        body,
+                        span: arm_span,
+                    });
+                }
+                _ => {
+                    return Err(self.error("Expected 'case <pattern>:' inside match statement."));
+                }
+            }
+        }
+
+        if self.current_token() == Some(&Token::Dedent) {
+            self.consume();
+        }
+        if arms.is_empty() {
+            return Err(self.error("match statement must contain at least one 'case' arm."));
+        }
+
+        Ok(ASTNode::Match { subject, arms })
+    }
+
+    fn parse_match_pattern(&mut self) -> Result<MatchPattern, CompileError> {
+        let span = self.current_span();
+        match self.current_token() {
+            Some(Token::NoneLiteral) => {
+                self.consume();
+                Ok(MatchPattern::None)
+            }
+            Some(Token::BoolLiteral(b)) => {
+                let val = *b;
+                self.consume();
+                Ok(MatchPattern::BoolLiteral(val))
+            }
+            Some(Token::StringLiteral(s)) => {
+                let val = s.clone();
+                self.consume();
+                Ok(MatchPattern::StrLiteral(val))
+            }
+            Some(Token::IntLiteral(raw)) => {
+                let raw_digits = raw.clone();
+                self.consume();
+                raw_digits
+                    .parse::<i64>()
+                    .map(MatchPattern::IntLiteral)
+                    .map_err(|_| {
+                        CompileError::parse(
+                            format!("Invalid integer literal '{}'.", raw_digits),
+                            span,
+                        )
+                    })
+            }
+            Some(Token::Minus) => {
+                self.consume();
+                let Some(Token::IntLiteral(raw)) = self.current_token() else {
+                    return Err(self.error("Expected integer literal after '-' in case pattern."));
+                };
+                let raw_digits = raw.clone();
+                self.consume();
+                let negated = format!("-{}", raw_digits);
+                negated
+                    .parse::<i64>()
+                    .map(MatchPattern::IntLiteral)
+                    .map_err(|_| {
+                        CompileError::parse(
+                            format!("Invalid integer literal '-{}'.", raw_digits),
+                            span,
+                        )
+                    })
+            }
+            Some(Token::Identifier(id)) if id == "_" => {
+                self.consume();
+                Ok(MatchPattern::Wildcard)
+            }
+            Some(Token::Identifier(id))
+                if (id == "Ok" || id == "Err" || id == "Some")
+                    && self.peek_token(1) == Some(&Token::ParenOpen) =>
+            {
+                let kind = id.clone();
+                self.consume();
+                self.expect(&Token::ParenOpen, "Expected '(' in pattern.")?;
+                let Some(Token::Identifier(binding)) = self.current_token() else {
+                    return Err(self.error(format!("Expected variable binding inside '{}()'.", kind)));
+                };
+                let bind_name = binding.clone();
+                self.consume();
+                self.expect(&Token::ParenClose, "Expected ')' after pattern binding.")?;
+                match kind.as_str() {
+                    "Ok" => Ok(MatchPattern::Ok { binding: bind_name }),
+                    "Err" => Ok(MatchPattern::Err { binding: bind_name }),
+                    _ => Ok(MatchPattern::Some { binding: bind_name }),
+                }
+            }
+            Some(Token::Identifier(enum_name)) if self.peek_token(1) == Some(&Token::Dot) => {
+                let e_name = enum_name.clone();
+                self.consume();
+                self.expect(&Token::Dot, "Expected '.' after enum name in pattern.")?;
+                let Some(Token::Identifier(variant_name)) = self.current_token() else {
+                    return Err(self.error("Expected variant name after '.' in pattern."));
+                };
+                let v_name = variant_name.clone();
+                self.consume();
+
+                let mut bindings = Vec::new();
+                if self.current_token() == Some(&Token::ParenOpen) {
+                    self.consume();
+                    if self.current_token() != Some(&Token::ParenClose) {
+                        loop {
+                            let Some(Token::Identifier(b)) = self.current_token() else {
+                                return Err(self.error("Expected identifier binding inside variant pattern."));
+                            };
+                            bindings.push(b.clone());
+                            self.consume();
+                            if self.current_token() == Some(&Token::Comma) {
+                                self.consume();
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    self.expect(&Token::ParenClose, "Expected ')' after variant bindings.")?;
+                }
+                Ok(MatchPattern::EnumVariant {
+                    enum_name: e_name,
+                    variant: v_name,
+                    bindings,
+                })
+            }
+            _ => Err(self.error(
+                "Expected pattern ('Enum.Variant', 'Ok(x)', 'Err(e)', 'Some(x)', 'None', literal, or '_') after 'case'.",
+            )),
+        }
     }
 
     fn parse_struct_method(&mut self, struct_name: &str) -> Result<StructMethod, CompileError> {

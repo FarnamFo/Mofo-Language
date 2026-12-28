@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use crate::runtime::domain::entities::instruction::{
     EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeContracts,
-    RuntimeParam, RuntimeUnaryOp,
+    RuntimeEnumVariant, RuntimeMatchArm, RuntimeMatchPattern, RuntimeParam, RuntimeUnaryOp,
 };
 use crate::runtime::domain::entities::variable::{
-    DictData, DictKey, ListData, ResultData, StructData, Value, VariableRecord,
+    DictData, DictKey, EnumData, ListData, ResultData, StructData, Value, VariableRecord,
 };
 use crate::runtime::domain::enums::ExecutionStatus;
 use crate::runtime::domain::exceptions::runtime_error::RuntimeError;
@@ -44,6 +44,11 @@ struct StructRecord {
     methods: HashMap<String, Arc<FunctionRecord>>,
 }
 
+#[derive(Debug, Clone)]
+struct EnumRecord {
+    variants: HashMap<String, Vec<DataType>>,
+}
+
 /// Application service executing runtime instructions against injected ports.
 pub struct ExecutionService {
     symbols: Box<dyn SymbolRepository>,
@@ -54,6 +59,8 @@ pub struct ExecutionService {
     functions: HashMap<String, Arc<FunctionRecord>>,
     structs: HashMap<String, Arc<StructRecord>>,
     struct_names: HashSet<String>,
+    enums: HashMap<String, Arc<EnumRecord>>,
+    enum_names: HashSet<String>,
     call_depth: usize,
 }
 
@@ -74,12 +81,14 @@ impl ExecutionService {
             functions: HashMap::new(),
             structs: HashMap::new(),
             struct_names: HashSet::new(),
+            enums: HashMap::new(),
+            enum_names: HashSet::new(),
             call_depth: 0,
         }
     }
 
     fn parse_runtime_type(&self, var_name: &str, raw: &str) -> Result<DataType, RuntimeError> {
-        DataType::from_str_with_structs(raw, &self.struct_names).map_err(|_| {
+        DataType::from_str_with_user_types(raw, &self.struct_names, &self.enum_names).map_err(|_| {
             RuntimeError::UnsupportedType {
                 name: var_name.to_string(),
                 var_type: raw.to_string(),
@@ -381,6 +390,8 @@ impl ExecutionService {
                 invariants,
                 methods,
             } => self.register_struct(name, fields, invariants, methods),
+            Instruction::EnumDef { name, variants } => self.register_enum(name, variants),
+            Instruction::Match { subject, arms } => self.execute_match(subject, arms, in_loop),
             Instruction::If {
                 branches,
                 else_body,
@@ -724,6 +735,164 @@ impl ExecutionService {
             }),
         );
         Ok(StepOutcome::Next)
+    }
+
+    #[inline(never)]
+    fn register_enum(
+        &mut self,
+        name: &str,
+        variants: &[RuntimeEnumVariant],
+    ) -> Result<StepOutcome, RuntimeError> {
+        self.enum_names.insert(name.to_string());
+        let mut parsed_variants = HashMap::new();
+        for variant in variants {
+            let mut payload = Vec::with_capacity(variant.payload_types.len());
+            for pt in &variant.payload_types {
+                payload.push(self.parse_runtime_type(&variant.name, pt)?);
+            }
+            parsed_variants.insert(variant.name.clone(), payload);
+        }
+        self.enums.insert(
+            name.to_string(),
+            Arc::new(EnumRecord {
+                variants: parsed_variants,
+            }),
+        );
+        Ok(StepOutcome::Next)
+    }
+
+    #[inline(never)]
+    fn execute_match(
+        &mut self,
+        subject: &EvalExpr,
+        arms: &[RuntimeMatchArm],
+        in_loop: bool,
+    ) -> Result<StepOutcome, RuntimeError> {
+        let subj_val = self.evaluate(subject)?;
+        for arm in arms {
+            let matched_bindings: Option<Vec<(String, Value)>> = match (&arm.pattern, &subj_val) {
+                (RuntimeMatchPattern::Wildcard, _) => Some(Vec::new()),
+                (
+                    RuntimeMatchPattern::EnumVariant {
+                        enum_name,
+                        variant,
+                        bindings,
+                    },
+                    Value::Enum(e_data),
+                ) if &e_data.enum_name == enum_name && &e_data.variant == variant => {
+                    if bindings.len() != e_data.payload.len() {
+                        return Err(RuntimeError::ArityMismatch {
+                            name: format!("{}.{}", enum_name, variant),
+                            expected: e_data.payload.len(),
+                            actual: bindings.len(),
+                        });
+                    }
+                    let mut out = Vec::new();
+                    for (b_name, b_val) in bindings.iter().zip(e_data.payload.iter()) {
+                        if b_name != "_" {
+                            out.push((b_name.clone(), b_val.clone()));
+                        }
+                    }
+                    Some(out)
+                }
+                (RuntimeMatchPattern::None, Value::None) => Some(Vec::new()),
+                (RuntimeMatchPattern::Some { binding }, val) if !matches!(val, Value::None) => {
+                    if binding == "_" {
+                        Some(Vec::new())
+                    } else {
+                        Some(vec![(binding.clone(), val.clone())])
+                    }
+                }
+                (
+                    RuntimeMatchPattern::Ok { binding },
+                    Value::Result(ResultData::Ok { value, .. }),
+                ) => {
+                    if binding == "_" {
+                        Some(Vec::new())
+                    } else {
+                        Some(vec![(binding.clone(), (**value).clone())])
+                    }
+                }
+                (
+                    RuntimeMatchPattern::Err { binding },
+                    Value::Result(ResultData::Err { error, .. }),
+                ) => {
+                    if binding == "_" {
+                        Some(Vec::new())
+                    } else {
+                        Some(vec![(binding.clone(), (**error).clone())])
+                    }
+                }
+                (RuntimeMatchPattern::BoolLiteral(b), Value::Bool(v)) if v == b => Some(Vec::new()),
+                (RuntimeMatchPattern::IntLiteral(n), Value::Int(v)) if v == n => Some(Vec::new()),
+                (RuntimeMatchPattern::StrLiteral(s), Value::Str(v)) if v == s => Some(Vec::new()),
+                _ => None,
+            };
+
+            if let Some(bindings) = matched_bindings {
+                if bindings.is_empty() {
+                    return self.execute_block(&arm.body, in_loop);
+                }
+                self.symbols.push_scope();
+                for (name, val) in bindings {
+                    self.symbols.save(VariableRecord {
+                        name,
+                        data_type: val.data_type(),
+                        value: val,
+                    });
+                }
+                let res = self.execute_block(&arm.body, in_loop);
+                self.symbols.pop_scope();
+                return res;
+            }
+        }
+        Err(RuntimeError::ValueError(format!(
+            "Non-exhaustive match failure for value '{}'",
+            subj_val
+        )))
+    }
+
+    fn construct_enum(
+        &mut self,
+        enum_name: &str,
+        variant: &str,
+        arg_exprs: &[EvalExpr],
+    ) -> Result<Value, RuntimeError> {
+        let enum_rec = self
+            .enums
+            .get(enum_name)
+            .cloned()
+            .ok_or_else(|| RuntimeError::UndefinedFunction(enum_name.to_string()))?;
+        let full_name = format!("{}.{}", enum_name, variant);
+        let expected_payload = enum_rec
+            .variants
+            .get(variant)
+            .ok_or_else(|| RuntimeError::UndefinedFunction(full_name.clone()))?;
+        if arg_exprs.len() != expected_payload.len() {
+            return Err(RuntimeError::ArityMismatch {
+                name: full_name,
+                expected: expected_payload.len(),
+                actual: arg_exprs.len(),
+            });
+        }
+        let mut payload = Vec::with_capacity(arg_exprs.len());
+        for (idx, (expr, expected_dt)) in arg_exprs.iter().zip(expected_payload.iter()).enumerate() {
+            let mut val = self.evaluate(expr)?;
+            val.apply_expected_type(expected_dt);
+            if !val.matches_type(expected_dt) {
+                return Err(RuntimeError::TypeMismatch {
+                    name: format!("{} arg {}", full_name, idx + 1),
+                    expected: expected_dt.clone(),
+                    actual: val.data_type(),
+                });
+            }
+            payload.push(val);
+        }
+        Ok(Value::Enum(EnumData {
+            enum_name: enum_name.to_string(),
+            variant: variant.to_string(),
+            payload,
+        }))
     }
 
     fn call_user_function(
@@ -1171,6 +1340,11 @@ impl ExecutionService {
                     .ok_or_else(|| RuntimeError::VoidFunctionUsedAsValue { name: name.clone() })
             }
             EvalExpr::MemberAccess { object, member } => {
+                if let EvalExpr::Variable(e_name) = object.as_ref() {
+                    if self.symbols.get(e_name).is_none() && self.enums.contains_key(e_name) {
+                        return self.construct_enum(e_name, member, &[]);
+                    }
+                }
                 let target_val = self.evaluate(object)?;
                 let Value::Struct(struct_data) = target_val else {
                     return Err(RuntimeError::InvalidArgumentType {
@@ -1190,11 +1364,17 @@ impl ExecutionService {
                 object,
                 method,
                 args,
-            } => self
-                .call_struct_method(object, method, args)?
-                .ok_or_else(|| RuntimeError::VoidFunctionUsedAsValue {
-                    name: method.clone(),
-                }),
+            } => {
+                if let EvalExpr::Variable(e_name) = object.as_ref() {
+                    if self.symbols.get(e_name).is_none() && self.enums.contains_key(e_name) {
+                        return self.construct_enum(e_name, method, args);
+                    }
+                }
+                self.call_struct_method(object, method, args)?
+                    .ok_or_else(|| RuntimeError::VoidFunctionUsedAsValue {
+                        name: method.clone(),
+                    })
+            }
         }
     }
 

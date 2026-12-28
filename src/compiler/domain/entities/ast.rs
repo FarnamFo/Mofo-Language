@@ -205,6 +205,45 @@ pub struct StructMethod {
     pub body: Vec<Spanned<ASTNode>>,
 }
 
+/// Variant declaration inside an `enum` block (unit or positional payload).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnumVariantDef {
+    pub name: String,
+    pub payload_types: Vec<String>,
+}
+
+/// Pattern matched by a `case` arm in a `match` statement.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MatchPattern {
+    EnumVariant {
+        enum_name: String,
+        variant: String,
+        bindings: Vec<String>,
+    },
+    None,
+    Some {
+        binding: String,
+    },
+    Ok {
+        binding: String,
+    },
+    Err {
+        binding: String,
+    },
+    BoolLiteral(bool),
+    IntLiteral(i64),
+    StrLiteral(String),
+    Wildcard,
+}
+
+/// Single `case Pattern:` arm inside a `match` statement.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchArm {
+    pub pattern: MatchPattern,
+    pub body: Vec<Spanned<ASTNode>>,
+    pub span: Option<Span>,
+}
+
 /// Top-level and block AST statements produced by the parser.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ASTNode {
@@ -237,6 +276,14 @@ pub enum ASTNode {
         fields: Vec<Parameter>,
         invariants: Vec<Spanned<Expression>>,
         methods: Vec<StructMethod>,
+    },
+    EnumDef {
+        name: String,
+        variants: Vec<EnumVariantDef>,
+    },
+    Match {
+        subject: Spanned<Expression>,
+        arms: Vec<MatchArm>,
     },
     If {
         branches: Vec<(Spanned<Expression>, Vec<Spanned<ASTNode>>)>,

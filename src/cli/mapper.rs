@@ -1,10 +1,11 @@
 use crate::compiler::domain::entities::ast::{
-    ASTNode, BinaryOp, BuiltinFn, CompareOp, Expression, FunctionContracts, Parameter, Program,
-    Spanned, StructMethod, UnaryOp,
+    ASTNode, BinaryOp, BuiltinFn, CompareOp, EnumVariantDef, Expression, FunctionContracts,
+    MatchArm, MatchPattern, Parameter, Program, Spanned, StructMethod, UnaryOp,
 };
 use crate::runtime::domain::entities::instruction::{
     EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeContracts,
-    RuntimeParam, RuntimeStructMethod, RuntimeUnaryOp,
+    RuntimeEnumVariant, RuntimeMatchArm, RuntimeMatchPattern, RuntimeParam, RuntimeStructMethod,
+    RuntimeUnaryOp,
 };
 
 /// Maps compiled AST statements into runtime instructions across context boundaries.
@@ -66,6 +67,14 @@ fn map_statement(stmt: Spanned<ASTNode>) -> Instruction {
             fields: fields.into_iter().map(map_param).collect(),
             invariants: invariants.into_iter().map(map_expression).collect(),
             methods: methods.into_iter().map(map_struct_method).collect(),
+        },
+        ASTNode::EnumDef { name, variants } => Instruction::EnumDef {
+            name,
+            variants: variants.into_iter().map(map_enum_variant).collect(),
+        },
+        ASTNode::Match { subject, arms } => Instruction::Match {
+            subject: map_expression(subject),
+            arms: arms.into_iter().map(map_match_arm).collect(),
         },
         ASTNode::If {
             branches,
@@ -208,6 +217,38 @@ fn map_struct_method(method: StructMethod) -> RuntimeStructMethod {
         return_type: method.return_type,
         contracts: map_contracts(method.contracts),
         body: method.body.into_iter().map(map_statement).collect(),
+    }
+}
+
+fn map_enum_variant(variant: EnumVariantDef) -> RuntimeEnumVariant {
+    RuntimeEnumVariant {
+        name: variant.name,
+        payload_types: variant.payload_types,
+    }
+}
+
+fn map_match_arm(arm: MatchArm) -> RuntimeMatchArm {
+    RuntimeMatchArm {
+        pattern: match arm.pattern {
+            MatchPattern::EnumVariant {
+                enum_name,
+                variant,
+                bindings,
+            } => RuntimeMatchPattern::EnumVariant {
+                enum_name,
+                variant,
+                bindings,
+            },
+            MatchPattern::None => RuntimeMatchPattern::None,
+            MatchPattern::Some { binding } => RuntimeMatchPattern::Some { binding },
+            MatchPattern::Ok { binding } => RuntimeMatchPattern::Ok { binding },
+            MatchPattern::Err { binding } => RuntimeMatchPattern::Err { binding },
+            MatchPattern::BoolLiteral(b) => RuntimeMatchPattern::BoolLiteral(b),
+            MatchPattern::IntLiteral(n) => RuntimeMatchPattern::IntLiteral(n),
+            MatchPattern::StrLiteral(s) => RuntimeMatchPattern::StrLiteral(s),
+            MatchPattern::Wildcard => RuntimeMatchPattern::Wildcard,
+        },
+        body: arm.body.into_iter().map(map_statement).collect(),
     }
 }
 
