@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 
-use crate::cli::json::{format_check_ok, format_error, format_run_ok};
+use crate::cli::json::{format_check_ok, format_disasm_ok, format_error, format_run_ok};
 use crate::cli::mapper::program_to_instructions;
 use crate::cli::test_runner::run_tests;
 use crate::compiler::adapters::wiring::build_compile_service::{
@@ -16,6 +16,7 @@ use crate::runtime::adapters::wiring::build_execution_service::{
 };
 use crate::runtime::domain::exceptions::runtime_error::RuntimeError;
 use crate::runtime::helpers::dtos::ExecuteProgramRequest;
+use crate::runtime::services::bytecode_compiler::BytecodeCompiler;
 use crate::runtime::services::execution_service::ExecutionService;
 use crate::shared::errors::{DiagnosticMeta, MofoError};
 
@@ -33,7 +34,7 @@ pub fn run_cli(args: &[String]) -> Result<(), MofoError> {
     let first_non_json = raw_args.iter().copied().find(|a| *a != "--json");
     let is_builtin_subcommand = matches!(
         first_non_json,
-        Some("check" | "test" | "--version" | "-V" | "--help" | "-h")
+        Some("check" | "test" | "disasm" | "--version" | "-V" | "--help" | "-h")
     );
 
     if is_builtin_subcommand || first_non_json.is_none() {
@@ -77,6 +78,7 @@ pub fn run_cli(args: &[String]) -> Result<(), MofoError> {
 
         return match positional.as_slice() {
             ["check", filename] => run_check(filename, json_mode),
+            ["disasm", filename] => run_disasm(filename, json_mode),
             ["test"] => run_test_command(".", json_mode),
             ["test", target] => run_test_command(target, json_mode),
             _ => {
@@ -121,7 +123,7 @@ pub fn run_cli(args: &[String]) -> Result<(), MofoError> {
 
 fn usage_string(program_name: &str) -> String {
     format!(
-        "Usage: {} [--json] [<filename.mofo> [args...] | check <filename.mofo> | test [path] | --version | --help]",
+        "Usage: {} [--json] [<filename.mofo> [args...] | check <filename.mofo> | disasm <filename.mofo> | test [path] | --version | --help]",
         program_name
     )
 }
@@ -204,6 +206,54 @@ fn validate_mofo_extension(filename: &str) -> Result<(), MofoError> {
         return Err(MofoError::CliUsage(
             "Error: File must have a .mofo extension.".to_string(),
         ));
+    }
+    Ok(())
+}
+
+fn run_disasm(filename: &str, json_mode: bool) -> Result<(), MofoError> {
+    if let Err(err) = validate_mofo_extension(filename) {
+        return if json_mode {
+            emit_cli_json_error("disasm", Some(filename), err)
+        } else {
+            Err(err)
+        };
+    }
+
+    let compile_service = build_compile_service();
+    let compiled = match compile_service
+        .compile_file(CompileFileRequest {
+            path: filename.to_string(),
+        })
+        .map_err(compile_error_to_mofo)
+    {
+        Ok(res) => res,
+        Err(err) => {
+            return if json_mode {
+                emit_cli_json_error("disasm", Some(filename), err)
+            } else {
+                Err(err)
+            };
+        }
+    };
+
+    let instructions = program_to_instructions(compiled.program);
+    let bytecode = match BytecodeCompiler::compile(&instructions).map_err(runtime_error_to_mofo) {
+        Ok(prog) => prog,
+        Err(err) => {
+            return if json_mode {
+                emit_cli_json_error("disasm", Some(filename), err)
+            } else {
+                Err(err)
+            };
+        }
+    };
+
+    if json_mode {
+        let lines = bytecode.disassemble_lines();
+        let consts: Vec<String> = bytecode.constants.iter().map(ToString::to_string).collect();
+        println!("{}", format_disasm_ok(filename, &lines, &consts));
+    } else {
+        println!("{}", bytecode.disassemble());
     }
     Ok(())
 }
@@ -375,11 +425,15 @@ fn print_help(program_name: &str) {
     println!("  {}                         Start interactive REPL", program_name);
     println!("  {} [--json] <file.mofo>    Run a .mofo source file", program_name);
     println!(
-        "  {} [--json] check <file.mofo>  Type-check a .mofo file without running it",
+        "  {} [--json] check <file.mofo>   Type-check a .mofo file without running it",
         program_name
     );
     println!(
-        "  {} [--json] test [path]    Run all `def test_*():` functions",
+        "  {} [--json] disasm <file.mofo>  Disassemble flat stack bytecode for a .mofo file",
+        program_name
+    );
+    println!(
+        "  {} [--json] test [path]         Run all `def test_*():` functions",
         program_name
     );
     println!("  {} --version, -V           Print version information", program_name);

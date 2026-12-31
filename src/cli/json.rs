@@ -77,6 +77,18 @@ pub fn format_check_ok(file: &str) -> String {
     )
 }
 
+/// Formats a successful `mofo --json disasm <file>` response with flat bytecode lines and constants.
+pub fn format_disasm_ok(file: &str, instructions: &[String], constants: &[String]) -> String {
+    let encoded_instr: Vec<String> = instructions.iter().map(|line| json_str(line)).collect();
+    let encoded_consts: Vec<String> = constants.iter().map(|c| json_str(c)).collect();
+    format!(
+        "{{\"ok\":true,\"command\":\"disasm\",\"file\":{},\"instructions\":[{}],\"constants\":[{}]}}",
+        json_str(file),
+        encoded_instr.join(","),
+        encoded_consts.join(",")
+    )
+}
+
 /// Formats a successful `mofo --json <file>` execution response with captured stdout lines.
 pub fn format_run_ok(file: &str, output: &[String]) -> String {
     let encoded_lines: Vec<String> = output.iter().map(|line| json_str(line)).collect();

@@ -2986,3 +2986,314 @@ fn test_enum_and_match_static_errors() {
         );
     }
 }
+
+#[test]
+fn test_bytecode_vm_and_tree_walk_parity() {
+    let programs = vec![
+        // Short-circuit logic & chained comparisons
+        "\
+printf(0 and (1 // 0))
+printf(\"ok\" or (1 // 0))
+printf(1 < 2 < 3)
+printf(1 < 3 < (1 // 0))
+",
+        // Recursion + contracts + return from match arm with bindings
+        "\
+enum Expr:
+    Num(int)
+    Add(int, int)
+
+def eval_e(e: Expr) -> int:
+    ensures result >= 0
+    match e:
+        case Expr.Num(n):
+            return n
+        case Expr.Add(a, b):
+            return a + b
+
+def fib(n: int) -> int:
+    requires n >= 0
+    if n <= 1:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+printf(eval_e(Expr.Num(5)))
+printf(eval_e(Expr.Add(3, 4)))
+printf(fib(7))
+",
+        // Nested loops, iterators, break/continue inside match bindings, early return
+        "\
+def find_val(items: list[Option[int]]) -> int:
+    total: int = 0
+    for item in items:
+        match item:
+            case Some(v):
+                if v == 0:
+                    continue
+                if v < 0:
+                    break
+                total += v
+            case None:
+                continue
+    return total
+
+printf(find_val([1, None, 0, 2, 3, -1, 100]))
+
+def first_pair_sum(limit: int) -> int:
+    for i in rangef(limit):
+        for j in rangef(limit):
+            if i + j == 5:
+                return i * 10 + j
+    return -1
+
+printf(first_pair_sum(5))
+",
+        // Structs, invariants, methods, dict/list compound assignment, slicing
+        "\
+struct Counter:
+    val: int
+    requires val >= 0
+    def add(self, delta: int) -> int:
+        requires delta >= 0
+        ensures result >= 0
+        self.val += delta
+        return self.val
+
+c: Counter = Counter(2)
+printf(c.add(5))
+printf(c.val)
+xs: list[int] = [10, 20, 30, 40]
+xs[1] += 5
+printf(xs[1:4:2])
+d: dict[str, int] = {\"a\": 1, \"b\": 2}
+d[\"a\"] += 9
+for k in d:
+    printf(formatf(\"{}:{}\", k, d[k]))
+",
+        // Option & Result matching
+        "\
+def parse_double(s: str) -> Result[int, str]:
+    r: Result[int, str] = try_intf(s)
+    match r:
+        case Ok(n):
+            return Ok(n * 2)
+        case Err(msg):
+            return Err(msg)
+
+printf(parse_double(\"21\"))
+printf(is_errf(parse_double(\"nope\")))
+",
+    ];
+
+    use mofo_language::compiler::helpers::dtos::CompileSourceRequest;
+    let compiler = build_in_memory_compile_service(HashMap::new());
+    for (idx, src) in programs.iter().enumerate() {
+        let compiled = compiler
+            .compile_source(CompileSourceRequest {
+                source: (*src).to_string(),
+            })
+            .unwrap_or_else(|e| panic!("parity program {} failed to compile: {}", idx, e));
+        let instructions = program_to_instructions(compiled.program);
+
+        let (mut vm_exec, vm_buf) = build_buffered_execution_service();
+        let vm_res = vm_exec.execute_program(ExecuteProgramRequest {
+            instructions: instructions.clone(),
+        });
+
+        let (mut tw_exec, tw_buf) = build_buffered_execution_service();
+        let tw_res = tw_exec.execute_program_tree_walk(ExecuteProgramRequest { instructions });
+
+        assert_eq!(vm_res.is_ok(), tw_res.is_ok(), "program {} status mismatch", idx);
+        assert_eq!(
+            vm_buf.lines(),
+            tw_buf.lines(),
+            "program {} stdout mismatch",
+            idx
+        );
+    }
+
+    // Error parity checks (invariant failure, contract failure, key error)
+    let error_cases = vec![
+        "struct Pos:\n    x: int\n    requires x > 0\np: Pos = Pos(0)",
+        "def f(x: int) -> int:\n    requires x > 0\n    return x\nprintf(f(-1))",
+        "def g(x: int) -> int:\n    ensures result > 10\n    return x\nprintf(g(2))",
+        "d: dict[str, int] = {}\nd[\"missing\"] += 1",
+    ];
+    for (idx, src) in error_cases.iter().enumerate() {
+        let compiled = compiler
+            .compile_source(CompileSourceRequest {
+                source: (*src).to_string(),
+            })
+            .unwrap_or_else(|e| panic!("error parity program {} failed to compile: {}", idx, e));
+        let instructions = program_to_instructions(compiled.program);
+
+        let (mut vm_exec, _) = build_buffered_execution_service();
+        let vm_err = vm_exec
+            .execute_program(ExecuteProgramRequest {
+                instructions: instructions.clone(),
+            })
+            .expect_err("VM must raise runtime error");
+
+        let (mut tw_exec, _) = build_buffered_execution_service();
+        let tw_err = tw_exec
+            .execute_program_tree_walk(ExecuteProgramRequest { instructions })
+            .expect_err("TreeWalk must raise runtime error");
+
+        assert_eq!(
+            vm_err.error_type(),
+            tw_err.error_type(),
+            "error type mismatch for case {}: vm={:?} tw={:?}",
+            idx,
+            vm_err,
+            tw_err
+        );
+    }
+
+    // Flat stack VM enforces MAX_RECURSION_DEPTH iteratively with zero OS stack recursion.
+    let inf_compiled = compiler
+        .compile_source(CompileSourceRequest {
+            source: "def inf(n: int) -> int:\n    return inf(n + 1)\nprintf(inf(0))".to_string(),
+        })
+        .expect("infinite recursion program should compile");
+    let (mut vm_exec, _) = build_buffered_execution_service();
+    let rec_err = vm_exec
+        .execute_program(ExecuteProgramRequest {
+            instructions: program_to_instructions(inf_compiled.program),
+        })
+        .expect_err("VM must catch infinite recursion cleanly");
+    assert_eq!(rec_err.error_type(), "RecursionError");
+}
+
+#[test]
+fn test_bytecode_compiler_flat_layout_and_disasm() {
+    use mofo_language::compiler::helpers::dtos::CompileSourceRequest;
+    use mofo_language::runtime::services::bytecode_compiler::BytecodeCompiler;
+
+    let compiler = build_in_memory_compile_service(HashMap::new());
+    let compiled = compiler
+        .compile_source(CompileSourceRequest {
+            source: "\
+struct Boxed:
+    n: int
+    requires n >= 0
+
+def add(a: int, b: int) -> int:
+    ensures result == a + b
+    return a + b
+
+b: Boxed = Boxed(1)
+printf(add(b.n, 2))
+"
+            .to_string(),
+        })
+        .expect("compile should succeed");
+    let instructions = program_to_instructions(compiled.program);
+    let program = BytecodeCompiler::compile(&instructions).expect("bytecode compile should succeed");
+
+    // Constant deduplication & flat label generation
+    assert!(program.labels.iter().any(|l| l.name == "main"));
+    assert!(program.labels.iter().any(|l| l.name == "fn add"));
+    assert!(program.labels.iter().any(|l| l.name == "invariant Boxed"));
+
+    let disasm = program.disassemble();
+    assert!(disasm.contains("DEF_STRUCT"), "disasm={}", disasm);
+    assert!(disasm.contains("DEF_FN"), "disasm={}", disasm);
+    assert!(disasm.contains("CHECK_ENSURES #1"), "disasm={}", disasm);
+    assert!(disasm.contains("CHECK_INVARIANT #1"), "disasm={}", disasm);
+    assert!(disasm.contains("HALT"), "disasm={}", disasm);
+}
+
+#[test]
+fn test_bytecode_vm_field_invariant_rollback_and_repl_unwind() {
+    use mofo_language::cli::runner::run_repl_session;
+
+    let src = "\
+struct Pos:
+    x: int
+    requires x > 0
+p: Pos = Pos(5)
+p.x = -1
+";
+    let err = run_source_captured(src).expect_err("invariant failure expected");
+    assert!(err.to_string().contains("PreconditionError"));
+
+    // REPL must cleanly unwind frames, match scopes, and iterators after a runtime error.
+    let script = "\
+struct Pos:
+    x: int
+    requires x > 0
+
+p: Pos = Pos(5)
+def boom(o: Option[int]) -> int:
+    match o:
+        case Some(v):
+            return 10 // v
+        case None:
+            return 0
+
+boom(0)
+p.x = -9
+printf(p.x)
+printf(boom(2))
+quit
+";
+    let (mut exec_service, buf) = build_buffered_execution_service();
+    let mut out = Vec::new();
+    let mut err_out = Vec::new();
+    run_repl_session(
+        std::io::Cursor::new(script.as_bytes()),
+        &mut out,
+        &mut err_out,
+        &mut exec_service,
+    )
+    .expect("REPL should recover cleanly");
+
+    assert_eq!(buf.lines(), vec!["5", "5"]);
+    let errs = String::from_utf8_lossy(&err_out);
+    assert!(errs.contains("ZeroDivisionError"), "err_out={}", errs);
+    assert!(errs.contains("PreconditionError"), "err_out={}", errs);
+}
+
+#[test]
+fn test_cli_disasm_human_and_json() {
+    let dir = TempTestDir::new("cli_disasm");
+    let file = dir.write(
+        "prog.mofo",
+        "x: int = 2 + 3\nprintf(x)\n",
+    );
+    let bin = env!("CARGO_BIN_EXE_mofo");
+
+    let human = Command::new(bin)
+        .arg("disasm")
+        .arg(&file)
+        .output()
+        .expect("run mofo disasm");
+    assert!(human.status.success());
+    let human_stdout = String::from_utf8_lossy(&human.stdout);
+    assert!(human_stdout.contains("main:"));
+    assert!(human_stdout.contains("BINARY Add"));
+    assert!(human_stdout.contains("PRINT"));
+    assert!(human_stdout.contains("HALT"));
+
+    let json = Command::new(bin)
+        .arg("--json")
+        .arg("disasm")
+        .arg(&file)
+        .output()
+        .expect("run mofo --json disasm");
+    assert!(json.status.success());
+    let json_stdout = String::from_utf8_lossy(&json.stdout);
+    assert!(json_stdout.contains("\"ok\":true,\"command\":\"disasm\""), "{}", json_stdout);
+    assert!(json_stdout.contains("\"instructions\":["), "{}", json_stdout);
+    assert!(json_stdout.contains("\"constants\":[\"2\",\"3\"]"), "{}", json_stdout);
+
+    let bad_ext = Command::new(bin)
+        .arg("--json")
+        .arg("disasm")
+        .arg("nope.txt")
+        .output()
+        .expect("run mofo --json disasm bad ext");
+    assert!(!bad_ext.status.success());
+    let bad_stdout = String::from_utf8_lossy(&bad_ext.stdout);
+    assert!(bad_stdout.contains("\"ok\":false,\"command\":\"disasm\""), "{}", bad_stdout);
+}

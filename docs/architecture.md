@@ -14,7 +14,7 @@ src/
 ├── cli/                             # Driving CLI adapter & composition root
 │   ├── json.rs                      # Pure-std single-line JSON diagnostic & summary formatter
 │   ├── mapper.rs                    # Maps compiler AST -> runtime instructions
-│   ├── runner.rs                    # Arg parsing, wiring calls, error handling
+│   ├── runner.rs                    # Arg parsing, wiring calls, disasm, error handling
 │   └── test_runner.rs               # Discovers and isolates `def test_*():` runs
 ├── compiler/                        # Bounded context: source -> AST
 │   ├── domain/
@@ -28,13 +28,13 @@ src/
 │       ├── fs/                      # FsSourceReader
 │       ├── memory/                  # InMemorySourceReader
 │       └── wiring/                  # build_compile_service(), build_in_memory_compile_service()
-└── runtime/                         # Bounded context: AST instructions -> execution
+└── runtime/                         # Bounded context: AST instructions -> bytecode VM execution
     ├── domain/
-    │   ├── entities/                # Value, VariableRecord, Instruction, EvalExpr
+    │   ├── entities/                # Value, VariableRecord, Instruction, EvalExpr, OpCode, BytecodeProgram
     │   ├── enums.rs                 # ExecutionStatus
     │   └── exceptions/              # RuntimeError
     ├── ports/                       # SymbolRepository, OutputWriter, InputReader, FileSystem, EnvProvider
-    ├── services/                    # ExecutionService
+    ├── services/                    # BytecodeCompiler, VmService, ExecutionService, value_ops
     ├── helpers/                     # ExecuteProgramRequest, ExecutionReport
     └── adapters/
         ├── memory/                  # InMemorySymbolRepository, BufferOutputWriter, InMemoryInputReader, InMemoryFileSystem, InMemoryEnvProvider
@@ -67,5 +67,7 @@ mofo <file.mofo>
   → cli::mapper::program_to_instructions()
   → runtime::adapters::wiring::build_execution_service()
   → ExecutionService::execute_program()
+  → BytecodeCompiler::compile_into() → flat BytecodeProgram
+  → VmService::run() (flat stack dispatch loop)
   → SymbolRepository (InMemorySymbolRepository) + OutputWriter (StdoutOutputWriter)
 ```
