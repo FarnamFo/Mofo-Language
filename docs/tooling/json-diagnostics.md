@@ -15,7 +15,7 @@ Success (`exit 0`):
 Failure (`exit 1`):
 
 ```json
-{"ok":false,"command":"check","file":"program.mofo","stage":"typecheck","error_type":"TypeError","line":1,"column":10,"message":"Type mismatch for variable 'x': expected 'int', got 'str'."}
+{"ok":false,"command":"check","file":"program.mofo","stage":"typecheck","error_type":"TypeError","line":1,"column":10,"message":"Type mismatch for variable 'x': expected 'int', got 'str'.","traceback":[]}
 ```
 
 ## Program Execution (`mofo --json <file.mofo>`)
@@ -26,10 +26,10 @@ Success (`exit 0`) captures every `printf` line cleanly in `"output"`:
 {"ok":true,"command":"run","file":"program.mofo","output":["Hello","42"]}
 ```
 
-Runtime failure (`exit 1`):
+Runtime failure (`exit 1`) includes the faulting `"line"`, `"column"`, and call-stack `"traceback"` (outermost caller to innermost frame; `[]` at top level):
 
 ```json
-{"ok":false,"command":"run","file":"program.mofo","stage":"runtime","error_type":"AssertionError","line":null,"column":null,"message":"AssertionError: boom"}
+{"ok":false,"command":"run","file":"program.mofo","stage":"runtime","error_type":"ZeroDivisionError","line":2,"column":5,"message":"ZeroDivisionError: integer division or modulo by zero","traceback":[{"name":"<main>","line":8,"column":1},{"name":"outer","line":5,"column":5},{"name":"inner","line":2,"column":5}]}
 ```
 
 ## Test Runner (`mofo --json test [path] [--filter <substring>]`)

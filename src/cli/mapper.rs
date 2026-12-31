@@ -18,7 +18,16 @@ pub fn program_to_instructions(program: Program) -> Vec<Instruction> {
 }
 
 fn map_statement(stmt: Spanned<ASTNode>) -> Instruction {
-    match stmt.node {
+    let span = stmt.span;
+    let instr = map_statement_node(stmt.node);
+    match span {
+        Some(s) => Instruction::At(s, Box::new(instr)),
+        None => instr,
+    }
+}
+
+fn map_statement_node(node: ASTNode) -> Instruction {
+    match node {
         ASTNode::PrintStatement(expr) => Instruction::Print(map_expression(*expr)),
         ASTNode::ExpressionStatement(expr) => Instruction::Evaluate(map_expression(*expr)),
         ASTNode::Assignment {
@@ -62,12 +71,21 @@ fn map_statement(stmt: Spanned<ASTNode>) -> Instruction {
             fields,
             invariants,
             methods,
-        } => Instruction::StructDef {
-            name,
-            fields: fields.into_iter().map(map_param).collect(),
-            invariants: invariants.into_iter().map(map_expression).collect(),
-            methods: methods.into_iter().map(map_struct_method).collect(),
-        },
+        } => {
+            let mut invariant_spans = Vec::with_capacity(invariants.len());
+            let mut mapped_invariants = Vec::with_capacity(invariants.len());
+            for inv in invariants {
+                invariant_spans.push(inv.span);
+                mapped_invariants.push(map_expression(inv));
+            }
+            Instruction::StructDef {
+                name,
+                fields: fields.into_iter().map(map_param).collect(),
+                invariants: mapped_invariants,
+                invariant_spans,
+                methods: methods.into_iter().map(map_struct_method).collect(),
+            }
+        }
         ASTNode::EnumDef { name, variants } => Instruction::EnumDef {
             name,
             variants: variants.into_iter().map(map_enum_variant).collect(),
@@ -228,6 +246,7 @@ fn map_enum_variant(variant: EnumVariantDef) -> RuntimeEnumVariant {
 }
 
 fn map_match_arm(arm: MatchArm) -> RuntimeMatchArm {
+    let span = arm.span;
     RuntimeMatchArm {
         pattern: match arm.pattern {
             MatchPattern::EnumVariant {
@@ -249,6 +268,7 @@ fn map_match_arm(arm: MatchArm) -> RuntimeMatchArm {
             MatchPattern::Wildcard => RuntimeMatchPattern::Wildcard,
         },
         body: arm.body.into_iter().map(map_statement).collect(),
+        span,
     }
 }
 
@@ -260,9 +280,23 @@ fn map_param(param: Parameter) -> RuntimeParam {
 }
 
 fn map_contracts(contracts: FunctionContracts) -> RuntimeContracts {
+    let mut requires_spans = Vec::with_capacity(contracts.requires.len());
+    let mut requires = Vec::with_capacity(contracts.requires.len());
+    for expr in contracts.requires {
+        requires_spans.push(expr.span);
+        requires.push(map_expression(expr));
+    }
+    let mut ensures_spans = Vec::with_capacity(contracts.ensures.len());
+    let mut ensures = Vec::with_capacity(contracts.ensures.len());
+    for expr in contracts.ensures {
+        ensures_spans.push(expr.span);
+        ensures.push(map_expression(expr));
+    }
     RuntimeContracts {
-        requires: contracts.requires.into_iter().map(map_expression).collect(),
-        ensures: contracts.ensures.into_iter().map(map_expression).collect(),
+        requires,
+        requires_spans,
+        ensures,
+        ensures_spans,
     }
 }
 

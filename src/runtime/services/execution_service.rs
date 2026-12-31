@@ -250,6 +250,7 @@ impl ExecutionService {
         in_loop: bool,
     ) -> Result<StepOutcome, RuntimeError> {
         match instruction {
+            Instruction::At(_, inner) => self.execute_step(inner, in_loop),
             Instruction::Print(expr) => {
                 let value = self.evaluate(expr)?;
                 self.output.write_line(&value.to_string())?;
@@ -442,6 +443,7 @@ impl ExecutionService {
                 fields,
                 invariants,
                 methods,
+                ..
             } => self.register_struct(name, fields, invariants, methods),
             Instruction::EnumDef { name, variants } => self.register_enum(name, variants),
             Instruction::Match { subject, arms } => self.execute_match(subject, arms, in_loop),

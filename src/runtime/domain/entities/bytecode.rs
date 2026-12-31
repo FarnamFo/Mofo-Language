@@ -4,6 +4,7 @@ use crate::runtime::domain::entities::instruction::{
     RuntimeBinaryOp, RuntimeBuiltin, RuntimeCompareOp, RuntimeMatchPattern, RuntimeParam,
     RuntimeUnaryOp,
 };
+use crate::shared::errors::SourceSpan;
 
 /// Constant-pool entry referenced by `OpCode::Const`.
 #[derive(Debug, Clone, PartialEq)]
@@ -193,6 +194,7 @@ pub struct BytecodeLabel {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BytecodeProgram {
     pub code: Vec<OpCode>,
+    pub spans: Vec<Option<SourceSpan>>,
     pub constants: Vec<Constant>,
     pub names: Vec<String>,
     pub patterns: Vec<RuntimeMatchPattern>,
@@ -356,7 +358,17 @@ impl BytecodeProgram {
                     out.push(format!("{}:", label.name));
                 }
             }
-            out.push(format!("  {:04}  {}", ip, self.format_opcode(op)));
+            if let Some(Some(span)) = self.spans.get(ip) {
+                out.push(format!(
+                    "  {:04}  {}  ; {}:{}",
+                    ip,
+                    self.format_opcode(op),
+                    span.line,
+                    span.column
+                ));
+            } else {
+                out.push(format!("  {:04}  {}", ip, self.format_opcode(op)));
+            }
         }
         out
     }

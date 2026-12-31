@@ -472,7 +472,7 @@ fn eval_repl_chunk<E: Write>(
             if let Err(err) = execution_service.execute_program_repl(ExecuteProgramRequest {
                 instructions,
             }) {
-                let _ = writeln!(err_out, "Execution Error: {}", err);
+                let _ = writeln!(err_out, "{}", runtime_error_to_mofo(err).format_human());
             }
         }
         Err(err) => {
@@ -566,6 +566,7 @@ pub(crate) fn compile_error_to_mofo(err: CompileError) -> MofoError {
             line: span.map(|s| s.line),
             column: span.map(|s| s.column),
             detail,
+            traceback: Vec::new(),
         },
     }
 }
@@ -573,15 +574,18 @@ pub(crate) fn compile_error_to_mofo(err: CompileError) -> MofoError {
 pub(crate) fn runtime_error_to_mofo(err: RuntimeError) -> MofoError {
     let display = format!("Execution Error: {}", err);
     let error_type = err.error_type();
+    let span = err.span();
+    let traceback = err.traceback().to_vec();
     let detail = err.to_string();
     MofoError::Structured {
         display,
         meta: DiagnosticMeta {
             stage: "runtime",
             error_type,
-            line: None,
-            column: None,
+            line: span.map(|s| s.line),
+            column: span.map(|s| s.column),
             detail,
+            traceback,
         },
     }
 }

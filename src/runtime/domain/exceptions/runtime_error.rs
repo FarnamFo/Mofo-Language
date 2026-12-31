@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::shared::enums::DataType;
+use crate::shared::errors::{SourceSpan, StackFrameInfo};
 
 /// Domain errors raised while executing a Mofo program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,12 +70,57 @@ pub enum RuntimeError {
     OutputFailure(String),
     InputFailure(String),
     IoError(String),
+    Traced {
+        error: Box<RuntimeError>,
+        span: Option<SourceSpan>,
+        traceback: Vec<StackFrameInfo>,
+    },
 }
 
 impl RuntimeError {
+    /// Attaches a faulting source span and call-stack traceback unless empty or already traced.
+    pub fn with_trace(self, span: Option<SourceSpan>, traceback: Vec<StackFrameInfo>) -> Self {
+        if span.is_none() && traceback.is_empty() {
+            return self;
+        }
+        match self {
+            Self::Traced { .. } => self,
+            other => Self::Traced {
+                error: Box::new(other),
+                span,
+                traceback,
+            },
+        }
+    }
+
+    /// Returns the underlying untraced `RuntimeError` variant.
+    pub fn inner(&self) -> &Self {
+        match self {
+            Self::Traced { error, .. } => error.inner(),
+            other => other,
+        }
+    }
+
+    /// Returns the faulting source span, if recorded.
+    pub fn span(&self) -> Option<SourceSpan> {
+        match self {
+            Self::Traced { span, .. } => *span,
+            _ => None,
+        }
+    }
+
+    /// Returns the recorded runtime call-stack frames (outermost to innermost).
+    pub fn traceback(&self) -> &[StackFrameInfo] {
+        match self {
+            Self::Traced { traceback, .. } => traceback,
+            _ => &[],
+        }
+    }
+
     /// Returns a canonical machine-readable error kind for structured diagnostics.
     pub fn error_type(&self) -> &'static str {
         match self {
+            Self::Traced { error, .. } => error.error_type(),
             Self::UndefinedVariable(_) => "UndefinedVariable",
             Self::UndefinedFunction(_) => "UndefinedFunction",
             Self::ArityMismatch { .. } => "ArityMismatch",
@@ -107,6 +153,7 @@ impl RuntimeError {
 impl fmt::Display for RuntimeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Traced { error, .. } => fmt::Display::fmt(error, f),
             Self::UndefinedVariable(name) => write!(f, "Undefined variable: {}", name),
             Self::UndefinedFunction(name) => write!(f, "Unknown function '{}'.", name),
             Self::ArityMismatch {

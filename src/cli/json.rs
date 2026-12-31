@@ -54,14 +54,31 @@ fn json_opt_usize(value: Option<usize>) -> String {
     }
 }
 
+fn format_traceback(meta: &DiagnosticMeta) -> String {
+    let encoded: Vec<String> = meta
+        .traceback
+        .iter()
+        .map(|frame| {
+            format!(
+                "{{\"name\":{},\"line\":{},\"column\":{}}}",
+                json_str(&frame.name),
+                json_opt_usize(frame.line),
+                json_opt_usize(frame.column)
+            )
+        })
+        .collect();
+    format!("[{}]", encoded.join(","))
+}
+
 fn format_diagnostic_fields(meta: &DiagnosticMeta) -> String {
     format!(
-        "\"stage\":{},\"error_type\":{},\"line\":{},\"column\":{},\"message\":{}",
+        "\"stage\":{},\"error_type\":{},\"line\":{},\"column\":{},\"message\":{},\"traceback\":{}",
         json_str(meta.stage),
         json_str(meta.error_type),
         json_opt_usize(meta.line),
         json_opt_usize(meta.column),
-        json_str(&meta.detail)
+        json_str(&meta.detail),
+        format_traceback(meta)
     )
 }
 

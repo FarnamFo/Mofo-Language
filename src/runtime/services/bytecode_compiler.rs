@@ -7,6 +7,7 @@ use crate::runtime::domain::entities::instruction::{
     EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeContracts, RuntimeMatchPattern,
 };
 use crate::runtime::domain::exceptions::runtime_error::RuntimeError;
+use crate::shared::errors::SourceSpan;
 
 struct LoopContext {
     continue_ip: usize,
@@ -38,6 +39,7 @@ enum DeferredBody {
         struct_idx: usize,
         label: String,
         invariants: Vec<EvalExpr>,
+        invariant_spans: Vec<Option<SourceSpan>>,
     },
 }
 
@@ -48,6 +50,7 @@ pub struct BytecodeCompiler<'a> {
     current_fn: Option<FnContext>,
     scope_depth: usize,
     iter_depth: usize,
+    current_span: Option<SourceSpan>,
     deferred: VecDeque<DeferredBody>,
 }
 
@@ -79,14 +82,28 @@ impl BytecodeCompiler<'_> {
             current_fn: None,
             scope_depth: 0,
             iter_depth: 0,
+            current_span: None,
             deferred: VecDeque::new(),
         };
 
         for instruction in instructions {
             if print_top_level_exprs {
-                if let Instruction::Evaluate(expr) = instruction {
-                    compiler.compile_eval_expr(expr, CallMode::PrintIfSome)?;
-                    continue;
+                match instruction {
+                    Instruction::At(span, inner) => {
+                        if let Instruction::Evaluate(expr) = inner.as_ref() {
+                            let prev = compiler.current_span;
+                            compiler.current_span = Some(*span);
+                            let res = compiler.compile_eval_expr(expr, CallMode::PrintIfSome);
+                            compiler.current_span = prev;
+                            res?;
+                            continue;
+                        }
+                    }
+                    Instruction::Evaluate(expr) => {
+                        compiler.compile_eval_expr(expr, CallMode::PrintIfSome)?;
+                        continue;
+                    }
+                    _ => {}
                 }
             }
             compiler.compile_stmt(instruction)?;
@@ -112,7 +129,13 @@ impl BytecodeCompiler<'_> {
                     struct_idx,
                     label,
                     invariants,
-                } => compiler.compile_deferred_invariants(struct_idx, label, invariants)?,
+                    invariant_spans,
+                } => compiler.compile_deferred_invariants(
+                    struct_idx,
+                    label,
+                    invariants,
+                    invariant_spans,
+                )?,
             }
         }
 
@@ -125,6 +148,7 @@ impl<'a> BytecodeCompiler<'a> {
     fn emit(&mut self, op: OpCode) -> usize {
         let ip = self.program.code.len();
         self.program.code.push(op);
+        self.program.spans.push(self.current_span);
         ip
     }
 
@@ -150,6 +174,13 @@ impl<'a> BytecodeCompiler<'a> {
 
     fn compile_stmt(&mut self, instruction: &Instruction) -> Result<(), RuntimeError> {
         match instruction {
+            Instruction::At(span, inner) => {
+                let prev = self.current_span;
+                self.current_span = Some(*span);
+                let res = self.compile_stmt(inner);
+                self.current_span = prev;
+                res?;
+            }
             Instruction::Print(expr) => {
                 self.compile_expr(expr)?;
                 self.emit(OpCode::Print);
@@ -217,6 +248,7 @@ impl<'a> BytecodeCompiler<'a> {
                 name,
                 fields,
                 invariants,
+                invariant_spans,
                 methods,
             } => {
                 let struct_idx = self.program.structs.len();
@@ -251,6 +283,7 @@ impl<'a> BytecodeCompiler<'a> {
                         struct_idx,
                         label: format!("invariant {}", name),
                         invariants: invariants.clone(),
+                        invariant_spans: invariant_spans.clone(),
                     });
                 }
                 self.emit(OpCode::DefineStruct(struct_idx));
@@ -295,6 +328,10 @@ impl<'a> BytecodeCompiler<'a> {
                 self.compile_expr(subject)?;
                 let mut end_jumps = Vec::with_capacity(arms.len());
                 for arm in arms {
+                    let prev_arm_span = self.current_span;
+                    if let Some(s) = arm.span {
+                        self.current_span = Some(s);
+                    }
                     let pat_idx = self.program.add_pattern(arm.pattern.clone());
                     let arm_jump = self.emit(OpCode::MatchArm {
                         pattern_idx: pat_idx,
@@ -313,6 +350,7 @@ impl<'a> BytecodeCompiler<'a> {
                     end_jumps.push(end_jmp);
                     let next_ip = self.program.code.len();
                     self.patch_jump(arm_jump, next_ip);
+                    self.current_span = prev_arm_span;
                 }
                 self.emit(OpCode::RaiseMatchFailure);
                 let match_end = self.program.code.len();
@@ -785,7 +823,9 @@ impl<'a> BytecodeCompiler<'a> {
         let entry_ip = self.program.code.len();
         self.program.add_label(entry_ip, label);
 
+        let prev_span = self.current_span;
         for (idx, req) in contracts.requires.iter().enumerate() {
+            self.current_span = contracts.requires_spans.get(idx).copied().flatten();
             self.compile_expr(req)?;
             self.emit(OpCode::CheckRequires(idx));
         }
@@ -812,10 +852,12 @@ impl<'a> BytecodeCompiler<'a> {
         }
 
         for (idx, ens) in contracts.ensures.iter().enumerate() {
+            self.current_span = contracts.ensures_spans.get(idx).copied().flatten();
             self.compile_expr(ens)?;
             self.emit(OpCode::CheckEnsures(idx));
         }
         self.emit(OpCode::Return);
+        self.current_span = prev_span;
 
         self.current_fn = prev_fn;
         self.loops = prev_loops;
@@ -843,16 +885,20 @@ impl<'a> BytecodeCompiler<'a> {
         struct_idx: usize,
         label: String,
         invariants: Vec<EvalExpr>,
+        invariant_spans: Vec<Option<SourceSpan>>,
     ) -> Result<(), RuntimeError> {
         let entry_ip = self.program.code.len();
         self.program.add_label(entry_ip, label);
         self.program.structs[struct_idx].invariant_entry_ip = Some(entry_ip);
 
+        let prev_span = self.current_span;
         for (idx, inv) in invariants.iter().enumerate() {
+            self.current_span = invariant_spans.get(idx).copied().flatten();
             self.compile_expr(inv)?;
             self.emit(OpCode::CheckInvariant(idx));
         }
         self.emit(OpCode::InvariantDone);
+        self.current_span = prev_span;
         Ok(())
     }
 }

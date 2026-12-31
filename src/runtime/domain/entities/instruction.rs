@@ -1,3 +1,5 @@
+use crate::shared::errors::SourceSpan;
+
 /// Unary operators evaluated at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeUnaryOp {
@@ -87,7 +89,9 @@ pub struct RuntimeParam {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuntimeContracts {
     pub requires: Vec<EvalExpr>,
+    pub requires_spans: Vec<Option<SourceSpan>>,
     pub ensures: Vec<EvalExpr>,
+    pub ensures_spans: Vec<Option<SourceSpan>>,
 }
 
 /// Typed method stored on a runtime `StructRecord`.
@@ -136,11 +140,13 @@ pub enum RuntimeMatchPattern {
 pub struct RuntimeMatchArm {
     pub pattern: RuntimeMatchPattern,
     pub body: Vec<Instruction>,
+    pub span: Option<SourceSpan>,
 }
 
 /// Executable runtime instructions decoupled from compiler AST types.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Instruction {
+    At(SourceSpan, Box<Instruction>),
     Print(EvalExpr),
     Evaluate(EvalExpr),
     Assign {
@@ -169,6 +175,7 @@ pub enum Instruction {
         name: String,
         fields: Vec<RuntimeParam>,
         invariants: Vec<EvalExpr>,
+        invariant_spans: Vec<Option<SourceSpan>>,
         methods: Vec<RuntimeStructMethod>,
     },
     EnumDef {

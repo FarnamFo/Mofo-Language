@@ -207,6 +207,7 @@ fn execute_single_test(
                     "Test function '{}()' must take 0 parameters and declare no return type.",
                     test_fn.name
                 ),
+                traceback: Vec::new(),
             }),
         };
     }
@@ -260,10 +261,18 @@ fn print_human_summary(
         if case.passed {
             println!("PASS {}::{}", case.file, case.name);
         } else if let Some(err) = &case.error {
+            let loc = match (err.line, err.column) {
+                (Some(l), Some(c)) => format!(" at {}:{}", l, c),
+                (Some(l), None) => format!(" at line {}", l),
+                _ => String::new(),
+            };
             println!(
-                "FAIL {}::{} [{}]: {}",
-                case.file, case.name, err.error_type, err.detail
+                "FAIL {}::{} [{}{}]: {}",
+                case.file, case.name, err.error_type, loc, err.detail
             );
+            if let Some(tb) = err.format_traceback() {
+                println!("{}", tb);
+            }
         } else {
             println!("FAIL {}::{}", case.file, case.name);
         }

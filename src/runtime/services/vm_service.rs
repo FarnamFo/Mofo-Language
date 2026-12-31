@@ -17,6 +17,7 @@ use crate::runtime::services::value_ops::{
     evaluate_slice, evaluate_unary, expect_int, resolve_index,
 };
 use crate::shared::enums::DataType;
+use crate::shared::errors::{SourceSpan, StackFrameInfo};
 
 const MAX_RECURSION_DEPTH: usize = 64;
 const RETURN_HALT: usize = usize::MAX;
@@ -181,11 +182,16 @@ impl<'a> VmService<'a> {
 
     /// Executes flat bytecode starting at `entry_ip` until `OpCode::Halt` (returns executed op count).
     pub fn run(&mut self, entry_ip: usize) -> Result<usize, RuntimeError> {
-        let result = self.dispatch_loop(entry_ip);
-        if result.is_err() {
-            self.unwind_all();
+        let mut last_ip = entry_ip;
+        let result = self.dispatch_loop(entry_ip, &mut last_ip);
+        match result {
+            Ok(n) => Ok(n),
+            Err(err) => {
+                let traced = self.attach_trace(err, last_ip);
+                self.unwind_all();
+                Err(traced)
+            }
         }
-        result
     }
 
     /// Invokes a zero-argument user-defined function by name inside the VM.
@@ -220,11 +226,55 @@ impl<'a> VmService<'a> {
             },
         });
 
-        let result = self.dispatch_loop(func.entry_ip);
-        if result.is_err() {
-            self.unwind_all();
+        let mut last_ip = func.entry_ip;
+        let result = self.dispatch_loop(func.entry_ip, &mut last_ip);
+        match result {
+            Ok(n) => Ok(n),
+            Err(err) => {
+                let traced = self.attach_trace(err, last_ip);
+                self.unwind_all();
+                Err(traced)
+            }
         }
-        result
+    }
+
+    fn attach_trace(&self, err: RuntimeError, fault_ip: usize) -> RuntimeError {
+        let fault_span = self.state.program.spans.get(fault_ip).copied().flatten();
+        let traceback = self.build_traceback(fault_span);
+        err.with_trace(fault_span, traceback)
+    }
+
+    fn build_traceback(&self, fault_span: Option<SourceSpan>) -> Vec<StackFrameInfo> {
+        if self.frames.is_empty() {
+            return Vec::new();
+        }
+        let mut trace = Vec::with_capacity(self.frames.len() + 1);
+        for (idx, frame) in self.frames.iter().enumerate() {
+            if frame.return_ip == RETURN_HALT {
+                continue;
+            }
+            let caller_name = if idx == 0 {
+                "<main>".to_string()
+            } else {
+                frame_label(&self.frames[idx - 1].kind).to_string()
+            };
+            let call_span = frame
+                .return_ip
+                .checked_sub(1)
+                .and_then(|ip| self.state.program.spans.get(ip).copied().flatten());
+            trace.push(StackFrameInfo {
+                name: caller_name,
+                line: call_span.map(|s| s.line),
+                column: call_span.map(|s| s.column),
+            });
+        }
+        let innermost = frame_label(&self.frames.last().expect("frames non-empty").kind);
+        trace.push(StackFrameInfo {
+            name: innermost.to_string(),
+            line: fault_span.map(|s| s.line),
+            column: fault_span.map(|s| s.column),
+        });
+        trace
     }
 
     fn push_scope(&mut self) {
@@ -306,11 +356,16 @@ impl<'a> VmService<'a> {
         }
     }
 
-    fn dispatch_loop(&mut self, start_ip: usize) -> Result<usize, RuntimeError> {
+    fn dispatch_loop(
+        &mut self,
+        start_ip: usize,
+        last_ip: &mut usize,
+    ) -> Result<usize, RuntimeError> {
         let mut ip = start_ip;
         let mut executed = 0usize;
 
         loop {
+            *last_ip = ip;
             let op = self.state.program.code[ip].clone();
             ip += 1;
             executed += 1;
@@ -1527,6 +1582,15 @@ impl<'a> VmService<'a> {
             }
         }
         Ok(None)
+    }
+}
+
+fn frame_label(kind: &FrameKind) -> &str {
+    match kind {
+        FrameKind::Function { name, .. } | FrameKind::Method { name, .. } => name.as_str(),
+        FrameKind::ConstructInvariant { struct_name, .. }
+        | FrameKind::FieldInvariant { struct_name, .. }
+        | FrameKind::MethodInvariant { struct_name, .. } => struct_name.as_str(),
     }
 }
 

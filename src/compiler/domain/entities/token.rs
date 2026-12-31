@@ -1,15 +1,5 @@
-/// 1-based source location for a token or diagnostic.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Span {
-    pub line: usize,
-    pub column: usize,
-}
-
-impl Span {
-    pub fn new(line: usize, column: usize) -> Self {
-        Self { line, column }
-    }
-}
+/// 1-based source location for a token or diagnostic (shared across contexts).
+pub use crate::shared::errors::SourceSpan as Span;
 
 /// Token paired with its starting source location.
 #[derive(Debug, Clone, PartialEq, Eq)]

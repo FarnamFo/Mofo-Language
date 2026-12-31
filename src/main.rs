@@ -8,7 +8,7 @@ fn main() {
 
     if let Err(err) = run_cli(&args) {
         if !err.is_silent() {
-            eprintln!("{}", err);
+            eprintln!("{}", err.format_human());
         }
         process::exit(err.exit_code());
     }

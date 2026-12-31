@@ -2379,7 +2379,7 @@ printf(readf(\"out.txt\"))";
             instructions: program_to_instructions(compile_err.program),
         })
         .expect_err("reading missing file must yield IoError");
-    assert!(matches!(runtime_err, RuntimeError::IoError(_)));
+    assert!(matches!(runtime_err.inner(), RuntimeError::IoError(_)));
 }
 
 #[test]
@@ -3474,4 +3474,153 @@ def test_failing_case():
             stdout
         );
     }
+}
+
+#[test]
+fn test_bytecode_runtime_spans_and_tracebacks() {
+    use mofo_language::compiler::helpers::dtos::CompileSourceRequest;
+    use mofo_language::runtime::services::bytecode_compiler::BytecodeCompiler;
+
+    let compiler = build_in_memory_compile_service(HashMap::new());
+    let compiled = compiler
+        .compile_source(CompileSourceRequest {
+            source: "\
+def inner(d: int) -> int:
+    return 10 // d
+
+def outer(x: int) -> int:
+    return inner(x)
+
+printf(outer(0))
+"
+            .to_string(),
+        })
+        .expect("compile should succeed");
+    let bytecode = BytecodeCompiler::compile(&program_to_instructions(compiled.program))
+        .expect("bytecode compile should succeed");
+    assert_eq!(bytecode.code.len(), bytecode.spans.len());
+
+    let dir = TempTestDir::new("vm_traceback");
+    let trace_file = dir.write(
+        "trace.mofo",
+        "\
+def inner(d: int) -> int:
+    return 10 // d
+
+def outer(x: int) -> int:
+    return inner(x)
+
+printf(outer(0))
+",
+    );
+    let bin = env!("CARGO_BIN_EXE_mofo");
+
+    // Human mode stderr includes faulting line:col and ordered traceback
+    let human = Command::new(bin)
+        .arg(&trace_file)
+        .output()
+        .expect("run trace.mofo");
+    assert!(!human.status.success());
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(
+        stderr.contains("Execution Error at 2:5: ZeroDivisionError"),
+        "stderr={}",
+        stderr
+    );
+    assert!(
+        stderr.contains("Traceback (most recent call last):"),
+        "stderr={}",
+        stderr
+    );
+    assert!(stderr.contains("at <main> (line 7, col 1)"), "stderr={}", stderr);
+    assert!(stderr.contains("at outer (line 5, col 5)"), "stderr={}", stderr);
+    assert!(stderr.contains("at inner (line 2, col 5)"), "stderr={}", stderr);
+
+    // JSON mode stdout includes line, column, and structured traceback array
+    let json = Command::new(bin)
+        .arg("--json")
+        .arg(&trace_file)
+        .output()
+        .expect("run --json trace.mofo");
+    assert!(!json.status.success());
+    assert!(json.stderr.is_empty());
+    let json_stdout = String::from_utf8_lossy(&json.stdout);
+    assert!(
+        json_stdout.contains("\"line\":2,\"column\":5"),
+        "json={}",
+        json_stdout
+    );
+    assert!(
+        json_stdout.contains(
+            "\"traceback\":[{\"name\":\"<main>\",\"line\":7,\"column\":1},{\"name\":\"outer\",\"line\":5,\"column\":5},{\"name\":\"inner\",\"line\":2,\"column\":5}]"
+        ),
+        "json={}",
+        json_stdout
+    );
+
+    // Contract and struct invariant failures point to the exact contract line
+    let contract_file = dir.write(
+        "contract.mofo",
+        "\
+struct Pos:
+    x: int
+    requires x > 0
+
+p: Pos = Pos(0)
+",
+    );
+    let contract_json = Command::new(bin)
+        .arg("--json")
+        .arg(&contract_file)
+        .output()
+        .expect("run --json contract.mofo");
+    assert!(!contract_json.status.success());
+    let contract_stdout = String::from_utf8_lossy(&contract_json.stdout);
+    assert!(
+        contract_stdout.contains("\"error_type\":\"PreconditionError\"")
+            && contract_stdout.contains("\"line\":3,\"column\":14")
+            && contract_stdout.contains("{\"name\":\"Pos\",\"line\":3,\"column\":14}"),
+        "json={}",
+        contract_stdout
+    );
+
+    // mofo test captures traceback from test function into helper
+    let test_file = dir.write(
+        "tb_test.mofo",
+        "\
+def helper():
+    assertf(False, \"nope\")
+
+def test_calls_helper():
+    helper()
+",
+    );
+    let test_json = Command::new(bin)
+        .args(["--json", "test", test_file.to_str().expect("utf8 path")])
+        .output()
+        .expect("run --json test tb_test.mofo");
+    assert!(!test_json.status.success());
+    let test_stdout = String::from_utf8_lossy(&test_json.stdout);
+    assert!(
+        test_stdout.contains("\"line\":2,\"column\":5")
+            && test_stdout.contains(
+                "\"traceback\":[{\"name\":\"test_calls_helper\",\"line\":5,\"column\":5},{\"name\":\"helper\",\"line\":2,\"column\":5}]"
+            ),
+        "json={}",
+        test_stdout
+    );
+
+    let test_human = Command::new(bin)
+        .args(["test", test_file.to_str().expect("utf8 path")])
+        .output()
+        .expect("run test tb_test.mofo");
+    assert!(!test_human.status.success());
+    let test_human_out = String::from_utf8_lossy(&test_human.stdout);
+    assert!(
+        test_human_out.contains("[AssertionError at 2:5]")
+            && test_human_out.contains("at test_calls_helper (line 5, col 5)")
+            && test_human_out.contains("at helper (line 2, col 5)"),
+        "stdout={}",
+        test_human_out
+    );
 }
