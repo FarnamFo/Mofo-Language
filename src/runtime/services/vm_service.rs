@@ -27,6 +27,8 @@ struct VmFunction {
     params: Vec<(String, DataType)>,
     return_type: Option<DataType>,
     entry_ip: usize,
+    local_count: usize,
+    result_slot: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -44,12 +46,14 @@ struct VmEnum {
 enum LoopIter {
     Range {
         var_name: String,
+        local_slot: Option<usize>,
         current: i128,
         stop: i128,
         step: i128,
     },
     Items {
         var_name: String,
+        local_slot: Option<usize>,
         items: Vec<Value>,
         index: usize,
     },
@@ -64,6 +68,7 @@ enum FrameKind {
     Function {
         name: String,
         return_type: Option<DataType>,
+        result_slot: Option<usize>,
         mode: CallMode,
         pending_return: Option<Value>,
     },
@@ -72,6 +77,7 @@ enum FrameKind {
         struct_name: String,
         struct_data: StructData,
         return_type: Option<DataType>,
+        result_slot: Option<usize>,
         mode: CallMode,
         pending_return: Option<Value>,
     },
@@ -98,6 +104,7 @@ struct CallFrame {
     return_ip: usize,
     iter_base: usize,
     scope_base: usize,
+    locals_base: usize,
     kind: FrameKind,
 }
 
@@ -148,6 +155,7 @@ pub struct VmService<'a> {
     fs: &'a mut dyn FileSystem,
     env: &'a dyn EnvProvider,
     stack: Vec<Value>,
+    locals: Vec<Option<(DataType, Value)>>,
     pending_receivers: Vec<PendingReceiver>,
     iterators: Vec<LoopIter>,
     frames: Vec<CallFrame>,
@@ -172,6 +180,7 @@ impl<'a> VmService<'a> {
             fs,
             env,
             stack: Vec::new(),
+            locals: Vec::new(),
             pending_receivers: Vec::new(),
             iterators: Vec::new(),
             frames: Vec::new(),
@@ -212,15 +221,18 @@ impl<'a> VmService<'a> {
 
         let scope_base = self.scope_depth;
         let iter_base = self.iterators.len();
+        let locals_base = self.locals.len();
+        self.locals.resize(locals_base + func.local_count, None);
         self.call_depth += 1;
-        self.push_scope();
         self.frames.push(CallFrame {
             return_ip: RETURN_HALT,
             iter_base,
             scope_base,
+            locals_base,
             kind: FrameKind::Function {
                 name: name.to_string(),
                 return_type: func.return_type.clone(),
+                result_slot: func.result_slot,
                 mode: CallMode::Discard,
                 pending_return: None,
             },
@@ -282,6 +294,11 @@ impl<'a> VmService<'a> {
         self.scope_depth += 1;
     }
 
+    fn push_block_scope(&mut self) {
+        self.symbols.push_block_scope();
+        self.scope_depth += 1;
+    }
+
     fn pop_scope(&mut self) {
         if self.scope_depth > 0 {
             self.symbols.pop_scope();
@@ -300,9 +317,17 @@ impl<'a> VmService<'a> {
         self.unwind_scopes_to(0);
         self.iterators.clear();
         self.stack.clear();
+        self.locals.clear();
         self.pending_receivers.clear();
         self.frames.clear();
         self.call_depth = 0;
+    }
+
+    fn current_locals_base(&self) -> Result<usize, RuntimeError> {
+        self.frames
+            .last()
+            .map(|f| f.locals_base)
+            .ok_or_else(|| RuntimeError::ValueError("VM local access outside call frame".to_string()))
     }
 
     fn pop_value(&mut self) -> Result<Value, RuntimeError> {
@@ -440,6 +465,59 @@ impl<'a> VmService<'a> {
                     }) {
                         return Err(RuntimeError::UndefinedVariable(name));
                     }
+                }
+                OpCode::LoadLocal { slot, name_idx } => {
+                    let base = self.current_locals_base()?;
+                    let val = self
+                        .locals
+                        .get(base + slot)
+                        .and_then(|s| s.as_ref())
+                        .map(|(_, v)| v.clone())
+                        .ok_or_else(|| {
+                            RuntimeError::UndefinedVariable(self.state.program.names[name_idx].clone())
+                        })?;
+                    self.stack.push(val);
+                }
+                OpCode::DeclareLocal {
+                    slot,
+                    name_idx,
+                    type_idx,
+                } => {
+                    let base = self.current_locals_base()?;
+                    let mut val = self.pop_value()?;
+                    let name = self.state.program.names[name_idx].clone();
+                    let raw_type = self.state.program.names[type_idx].clone();
+                    let expected_type = self.state.parse_runtime_type(&name, &raw_type)?;
+                    val.apply_expected_type(&expected_type);
+                    if !val.matches_type(&expected_type) {
+                        return Err(RuntimeError::TypeMismatch {
+                            name,
+                            expected: expected_type,
+                            actual: val.data_type(),
+                        });
+                    }
+                    self.locals[base + slot] = Some((expected_type, val));
+                }
+                OpCode::StoreLocal { slot, name_idx } => {
+                    let base = self.current_locals_base()?;
+                    let mut new_val = self.pop_value()?;
+                    let expected_type = self
+                        .locals
+                        .get(base + slot)
+                        .and_then(|s| s.as_ref())
+                        .map(|(dt, _)| dt.clone())
+                        .ok_or_else(|| {
+                            RuntimeError::UndefinedVariable(self.state.program.names[name_idx].clone())
+                        })?;
+                    new_val.apply_expected_type(&expected_type);
+                    if !new_val.matches_type(&expected_type) {
+                        return Err(RuntimeError::TypeMismatch {
+                            name: self.state.program.names[name_idx].clone(),
+                            expected: expected_type,
+                            actual: new_val.data_type(),
+                        });
+                    }
+                    self.locals[base + slot] = Some((expected_type, new_val));
                 }
                 OpCode::PopScope => self.pop_scope(),
                 OpCode::BuildList(count) => {
@@ -593,6 +671,54 @@ impl<'a> VmService<'a> {
                     }
                     self.iterators.push(LoopIter::Range {
                         var_name,
+                        local_slot: None,
+                        current: start,
+                        stop,
+                        step,
+                    });
+                }
+                OpCode::InitRangeLocal {
+                    slot,
+                    var_idx,
+                    argc,
+                } => {
+                    let base = self.current_locals_base()?;
+                    let var_name = self.state.program.names[var_idx].clone();
+                    let raw_args = self.pop_args(argc)?;
+                    let mut vals = Vec::with_capacity(argc);
+                    for v in &raw_args {
+                        vals.push(expect_int("rangef", v)?);
+                    }
+                    let (start, stop, step) = match vals.as_slice() {
+                        [stop] => (0_i128, i128::from(*stop), 1_i128),
+                        [start, stop] => (i128::from(*start), i128::from(*stop), 1_i128),
+                        [start, stop, step] => {
+                            (i128::from(*start), i128::from(*stop), i128::from(*step))
+                        }
+                        _ => {
+                            return Err(RuntimeError::ValueError(format!(
+                                "rangef() expected 1 to 3 arguments, got {}",
+                                vals.len()
+                            )));
+                        }
+                    };
+                    if step == 0 {
+                        return Err(RuntimeError::ValueError(
+                            "rangef() arg 3 must not be zero".to_string(),
+                        ));
+                    }
+                    if let Some((existing_dt, _)) = self.locals.get(base + slot).and_then(|s| s.as_ref()) {
+                        if *existing_dt != DataType::Int {
+                            return Err(RuntimeError::TypeMismatch {
+                                name: var_name,
+                                expected: existing_dt.clone(),
+                                actual: DataType::Int,
+                            });
+                        }
+                    }
+                    self.iterators.push(LoopIter::Range {
+                        var_name,
+                        local_slot: Some(slot),
                         current: start,
                         stop,
                         step,
@@ -602,22 +728,28 @@ impl<'a> VmService<'a> {
                     let mut next_binding = None;
                     if let Some(LoopIter::Range {
                         var_name,
+                        local_slot,
                         current,
                         stop,
                         step,
                     }) = self.iterators.last_mut()
                     {
                         if (*step > 0 && *current < *stop) || (*step < 0 && *current > *stop) {
-                            next_binding = Some((var_name.clone(), *current as i64));
+                            next_binding = Some((var_name.clone(), *local_slot, *current as i64));
                             *current += *step;
                         }
                     }
-                    if let Some((var_name, value)) = next_binding {
-                        self.symbols.save(VariableRecord {
-                            name: var_name,
-                            data_type: DataType::Int,
-                            value: Value::Int(value),
-                        });
+                    if let Some((var_name, local_slot, value)) = next_binding {
+                        if let Some(slot) = local_slot {
+                            let base = self.current_locals_base()?;
+                            self.locals[base + slot] = Some((DataType::Int, Value::Int(value)));
+                        } else {
+                            self.symbols.save(VariableRecord {
+                                name: var_name,
+                                data_type: DataType::Int,
+                                value: Value::Int(value),
+                            });
+                        }
                     } else {
                         self.iterators.pop();
                         ip = exit_ip;
@@ -673,6 +805,63 @@ impl<'a> VmService<'a> {
                     }
                     self.iterators.push(LoopIter::Items {
                         var_name,
+                        local_slot: None,
+                        items,
+                        index: 0,
+                    });
+                }
+                OpCode::InitIterLocal { slot, var_idx } => {
+                    let base = self.current_locals_base()?;
+                    let var_name = self.state.program.names[var_idx].clone();
+                    let iter_val = self.pop_value()?;
+                    let (items, elem_type) = match iter_val {
+                        Value::List(list) => {
+                            let items = list.items.lock().expect("list lock poisoned").clone();
+                            let elem_dt = list
+                                .elem_type
+                                .or_else(|| items.first().map(Value::data_type))
+                                .unwrap_or(DataType::Type);
+                            (items, elem_dt)
+                        }
+                        Value::Dict(dict) => {
+                            let keys: Vec<Value> = dict
+                                .inner
+                                .lock()
+                                .expect("dict lock poisoned")
+                                .order
+                                .iter()
+                                .map(|(k, _)| k.clone())
+                                .collect();
+                            let key_dt = dict
+                                .key_type
+                                .or_else(|| keys.first().map(Value::data_type))
+                                .unwrap_or(DataType::Str);
+                            (keys, key_dt)
+                        }
+                        Value::Str(s) => (
+                            s.chars().map(|c| Value::Str(c.to_string())).collect(),
+                            DataType::Str,
+                        ),
+                        other => {
+                            return Err(RuntimeError::InvalidArgumentType {
+                                func: "for",
+                                expected: "list, dict, or str",
+                                actual: other.data_type(),
+                            });
+                        }
+                    };
+                    if let Some((existing_dt, _)) = self.locals.get(base + slot).and_then(|s| s.as_ref()) {
+                        if *existing_dt != elem_type && !items.is_empty() {
+                            return Err(RuntimeError::TypeMismatch {
+                                name: var_name,
+                                expected: existing_dt.clone(),
+                                actual: elem_type,
+                            });
+                        }
+                    }
+                    self.iterators.push(LoopIter::Items {
+                        var_name,
+                        local_slot: Some(slot),
                         items,
                         index: 0,
                     });
@@ -681,21 +870,27 @@ impl<'a> VmService<'a> {
                     let mut next_binding = None;
                     if let Some(LoopIter::Items {
                         var_name,
+                        local_slot,
                         items,
                         index,
                     }) = self.iterators.last_mut()
                     {
                         if *index < items.len() {
-                            next_binding = Some((var_name.clone(), items[*index].clone()));
+                            next_binding = Some((var_name.clone(), *local_slot, items[*index].clone()));
                             *index += 1;
                         }
                     }
-                    if let Some((var_name, item)) = next_binding {
-                        self.symbols.save(VariableRecord {
-                            name: var_name,
-                            data_type: item.data_type(),
-                            value: item,
-                        });
+                    if let Some((var_name, local_slot, item)) = next_binding {
+                        if let Some(slot) = local_slot {
+                            let base = self.current_locals_base()?;
+                            self.locals[base + slot] = Some((item.data_type(), item));
+                        } else {
+                            self.symbols.save(VariableRecord {
+                                name: var_name,
+                                data_type: item.data_type(),
+                                value: item,
+                            });
+                        }
                     } else {
                         self.iterators.pop();
                         ip = exit_ip;
@@ -721,6 +916,8 @@ impl<'a> VmService<'a> {
                             params: parsed_params,
                             return_type: parsed_return,
                             entry_ip: meta.entry_ip,
+                            local_count: meta.local_count,
+                            result_slot: meta.result_slot,
                         }),
                     );
                 }
@@ -755,6 +952,8 @@ impl<'a> VmService<'a> {
                                 params: parsed_params,
                                 return_type: parsed_return,
                                 entry_ip: m.entry_ip,
+                                local_count: m.local_count,
+                                result_slot: m.result_slot,
                             }),
                         );
                     }
@@ -911,18 +1110,28 @@ impl<'a> VmService<'a> {
                 }
                 OpCode::StoreReturnValue => {
                     let mut val = self.pop_value()?;
-                    let (fn_name, expected) = match self.frames.last().map(|f| &f.kind) {
-                        Some(FrameKind::Function {
-                            name,
-                            return_type: Some(rt),
-                            ..
-                        })
-                        | Some(FrameKind::Method {
-                            name,
-                            return_type: Some(rt),
-                            ..
-                        }) => (name.clone(), rt.clone()),
-                        _ => {
+                    let (fn_name, expected, result_slot, locals_base) = match self.frames.last() {
+                        Some(frame) => match &frame.kind {
+                            FrameKind::Function {
+                                name,
+                                return_type: Some(rt),
+                                result_slot,
+                                ..
+                            }
+                            | FrameKind::Method {
+                                name,
+                                return_type: Some(rt),
+                                result_slot,
+                                ..
+                            } => (name.clone(), rt.clone(), *result_slot, frame.locals_base),
+                            _ => {
+                                return Err(RuntimeError::ValueError(
+                                    "VM return value stored outside value-returning frame"
+                                        .to_string(),
+                                ));
+                            }
+                        },
+                        None => {
                             return Err(RuntimeError::ValueError(
                                 "VM return value stored outside value-returning frame".to_string(),
                             ));
@@ -936,11 +1145,15 @@ impl<'a> VmService<'a> {
                             actual: val.data_type(),
                         });
                     }
-                    self.symbols.save(VariableRecord {
-                        name: "result".to_string(),
-                        data_type: expected,
-                        value: val.clone(),
-                    });
+                    if let Some(slot) = result_slot {
+                        self.locals[locals_base + slot] = Some((expected, val.clone()));
+                    } else {
+                        self.symbols.save(VariableRecord {
+                            name: "result".to_string(),
+                            data_type: expected,
+                            value: val.clone(),
+                        });
+                    }
                     if let Some(frame) = self.frames.last_mut() {
                         match &mut frame.kind {
                             FrameKind::Function { pending_return, .. }
@@ -956,6 +1169,7 @@ impl<'a> VmService<'a> {
                         RuntimeError::ValueError("VM call frame underflow".to_string())
                     })?;
                     self.iterators.truncate(frame.iter_base);
+                    self.locals.truncate(frame.locals_base);
                     self.unwind_scopes_to(frame.scope_base);
                     if self.call_depth > 0 {
                         self.call_depth -= 1;
@@ -993,6 +1207,7 @@ impl<'a> VmService<'a> {
                                     .expect("struct lock poisoned")
                                     .clone();
                                 let scope_base = self.scope_depth;
+                                let locals_base = self.locals.len();
                                 self.push_scope();
                                 for (f_name, f_val) in fields {
                                     self.symbols.save(VariableRecord {
@@ -1005,6 +1220,7 @@ impl<'a> VmService<'a> {
                                     return_ip: frame.return_ip,
                                     iter_base: self.iterators.len(),
                                     scope_base,
+                                    locals_base,
                                     kind: FrameKind::MethodInvariant {
                                         name,
                                         struct_name,
@@ -1141,16 +1357,24 @@ impl<'a> VmService<'a> {
                 OpCode::MatchArm {
                     pattern_idx,
                     next_arm_ip,
+                    binding_slots,
                 } => {
                     let pattern = self.state.program.patterns[pattern_idx].clone();
                     let subj_val = self.stack.last().ok_or_else(|| {
                         RuntimeError::ValueError("VM operand stack underflow in match".to_string())
                     })?;
-                    let matched = match_pattern(&pattern, subj_val)?;
+                    let matched = match_pattern(&pattern, subj_val, binding_slots.is_some())?;
                     if let Some(bindings) = matched {
                         self.stack.pop();
-                        if !bindings.is_empty() {
-                            self.push_scope();
+                        if let Some(slots) = binding_slots {
+                            let base = self.current_locals_base()?;
+                            for (slot_opt, (_, val)) in slots.into_iter().zip(bindings.into_iter()) {
+                                if let Some(slot) = slot_opt {
+                                    self.locals[base + slot] = Some((val.data_type(), val));
+                                }
+                            }
+                        } else if !bindings.is_empty() {
+                            self.push_block_scope();
                             for (name, val) in bindings {
                                 self.symbols.save(VariableRecord {
                                     name,
@@ -1207,22 +1431,21 @@ impl<'a> VmService<'a> {
 
         let scope_base = self.scope_depth;
         let iter_base = self.iterators.len();
+        let locals_base = self.locals.len();
+        self.locals.resize(locals_base + func.local_count, None);
         self.call_depth += 1;
-        self.push_scope();
-        for (param_name, param_type, val) in bound {
-            self.symbols.save(VariableRecord {
-                name: param_name,
-                data_type: param_type,
-                value: val,
-            });
+        for (slot, (_param_name, param_type, val)) in bound.into_iter().enumerate() {
+            self.locals[locals_base + slot] = Some((param_type, val));
         }
         self.frames.push(CallFrame {
             return_ip,
             iter_base,
             scope_base,
+            locals_base,
             kind: FrameKind::Function {
                 name: name.to_string(),
                 return_type: func.return_type.clone(),
+                result_slot: func.result_slot,
                 mode,
                 pending_return: None,
             },
@@ -1285,29 +1508,27 @@ impl<'a> VmService<'a> {
 
         let scope_base = self.scope_depth;
         let iter_base = self.iterators.len();
+        let locals_base = self.locals.len();
+        self.locals.resize(locals_base + method_rec.local_count, None);
         self.call_depth += 1;
-        self.push_scope();
-        self.symbols.save(VariableRecord {
-            name: "self".to_string(),
-            data_type: DataType::Struct(struct_data.struct_name.clone()),
-            value: Value::Struct(struct_data.clone()),
-        });
-        for (param_name, param_type, val) in bound {
-            self.symbols.save(VariableRecord {
-                name: param_name,
-                data_type: param_type,
-                value: val,
-            });
+        self.locals[locals_base] = Some((
+            DataType::Struct(struct_data.struct_name.clone()),
+            Value::Struct(struct_data.clone()),
+        ));
+        for (idx, (_param_name, param_type, val)) in bound.into_iter().enumerate() {
+            self.locals[locals_base + 1 + idx] = Some((param_type, val));
         }
         self.frames.push(CallFrame {
             return_ip,
             iter_base,
             scope_base,
+            locals_base,
             kind: FrameKind::Method {
                 name: full_name,
                 struct_name: struct_data.struct_name.clone(),
                 struct_data,
                 return_type: method_rec.return_type.clone(),
+                result_slot: method_rec.result_slot,
                 mode,
                 pending_return: None,
             },
@@ -1358,6 +1579,7 @@ impl<'a> VmService<'a> {
                 return_ip,
                 iter_base: self.iterators.len(),
                 scope_base,
+                locals_base: self.locals.len(),
                 kind: FrameKind::ConstructInvariant {
                     struct_name: name.to_string(),
                     fields: field_values,
@@ -1564,6 +1786,7 @@ impl<'a> VmService<'a> {
                 return_ip,
                 iter_base: self.iterators.len(),
                 scope_base,
+                locals_base: self.locals.len(),
                 kind: FrameKind::FieldInvariant {
                     struct_name: struct_data.struct_name.clone(),
                     struct_data,
@@ -1597,6 +1820,7 @@ fn frame_label(kind: &FrameKind) -> &str {
 fn match_pattern(
     pattern: &RuntimeMatchPattern,
     subj_val: &Value,
+    keep_wildcards: bool,
 ) -> Result<Option<Vec<(String, Value)>>, RuntimeError> {
     let matched = match (pattern, subj_val) {
         (RuntimeMatchPattern::Wildcard, _) => Some(Vec::new()),
@@ -1617,7 +1841,7 @@ fn match_pattern(
             }
             let mut out = Vec::new();
             for (b_name, b_val) in bindings.iter().zip(e_data.payload.iter()) {
-                if b_name != "_" {
+                if keep_wildcards || b_name != "_" {
                     out.push((b_name.clone(), b_val.clone()));
                 }
             }
@@ -1625,21 +1849,21 @@ fn match_pattern(
         }
         (RuntimeMatchPattern::None, Value::None) => Some(Vec::new()),
         (RuntimeMatchPattern::Some { binding }, val) if !matches!(val, Value::None) => {
-            if binding == "_" {
+            if !keep_wildcards && binding == "_" {
                 Some(Vec::new())
             } else {
                 Some(vec![(binding.clone(), val.clone())])
             }
         }
         (RuntimeMatchPattern::Ok { binding }, Value::Result(ResultData::Ok { value, .. })) => {
-            if binding == "_" {
+            if !keep_wildcards && binding == "_" {
                 Some(Vec::new())
             } else {
                 Some(vec![(binding.clone(), (**value).clone())])
             }
         }
         (RuntimeMatchPattern::Err { binding }, Value::Result(ResultData::Err { error, .. })) => {
-            if binding == "_" {
+            if !keep_wildcards && binding == "_" {
                 Some(Vec::new())
             } else {
                 Some(vec![(binding.clone(), (**error).clone())])

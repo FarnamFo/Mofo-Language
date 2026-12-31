@@ -3624,3 +3624,113 @@ def test_calls_helper():
         test_human_out
     );
 }
+
+#[test]
+fn test_lexical_match_scoping_and_fast_local_slots() {
+    use mofo_language::compiler::helpers::dtos::CompileSourceRequest;
+    use mofo_language::runtime::services::bytecode_compiler::BytecodeCompiler;
+
+    let src = "\
+g: int = 100
+
+def compute(items: list[Option[int]], factor: int) -> int:
+    ensures result >= 0
+    acc: int = 0
+    for i in rangef(lenf(items)):
+        opt: Option[int] = items[i]
+        match opt:
+            case Some(v):
+                acc += v * factor
+                factor += 1
+            case None:
+                acc += factor
+    g += acc
+    return acc
+
+def shadow_test(o: Option[int]) -> int:
+    x: int = 10
+    match o:
+        case Some(x):
+            return x + 1000
+        case None:
+            return x
+
+def keep_outer_after_shadow(o: Option[int]) -> int:
+    x: int = 7
+    out: int = 0
+    match o:
+        case Some(x):
+            out = x * 2
+        case None:
+            out = 0
+    return out + x
+
+enum Tag:
+    One
+
+struct Holder:
+    n: int
+    def read(self, opt: Option[int]) -> int:
+        base: int = self.n
+        match opt:
+            case Some(v):
+                return base + v
+            case None:
+                return base
+
+def local_shadows_enum() -> int:
+    Tag: Holder = Holder(42)
+    return Tag.n
+
+printf(compute([1, None, 2], 3))
+printf(g)
+printf(shadow_test(5))
+printf(shadow_test(None))
+printf(keep_outer_after_shadow(6))
+h: Holder = Holder(20)
+printf(h.read(9))
+printf(h.read(None))
+printf(Tag.One)
+printf(local_shadows_enum())
+";
+
+    let compiler = build_in_memory_compile_service(HashMap::new());
+    let compiled = compiler
+        .compile_source(CompileSourceRequest {
+            source: src.to_string(),
+        })
+        .expect("program should compile");
+    let instructions = program_to_instructions(compiled.program);
+
+    // Verify bytecode uses frame-indexed local slots for functions and methods
+    let bytecode = BytecodeCompiler::compile(&instructions).expect("bytecode compile should succeed");
+    let disasm = bytecode.disassemble();
+    assert!(disasm.contains("LOAD_LOCAL #"), "disasm={}", disasm);
+    assert!(disasm.contains("DECLARE_LOCAL #"), "disasm={}", disasm);
+    assert!(disasm.contains("STORE_LOCAL #"), "disasm={}", disasm);
+    assert!(disasm.contains("INIT_RANGE_LOCAL #"), "disasm={}", disasm);
+    let compute_fn = bytecode
+        .functions
+        .iter()
+        .find(|f| f.name == "compute")
+        .expect("compute fn metadata");
+    assert!(compute_fn.local_count >= 6, "compute={:?}", compute_fn);
+    assert!(compute_fn.result_slot.is_some(), "compute={:?}", compute_fn);
+
+    // Verify exact parity between fast local-slot VM and fixed block-scope tree-walker
+    let (mut vm_exec, vm_buf) = build_buffered_execution_service();
+    vm_exec
+        .execute_program(ExecuteProgramRequest {
+            instructions: instructions.clone(),
+        })
+        .expect("VM execution should succeed");
+
+    let (mut tw_exec, tw_buf) = build_buffered_execution_service();
+    tw_exec
+        .execute_program_tree_walk(ExecuteProgramRequest { instructions })
+        .expect("tree-walk execution should succeed");
+
+    let expected = vec!["15", "115", "1005", "10", "19", "29", "20", "Tag.One", "42"];
+    assert_eq!(vm_buf.lines(), expected);
+    assert_eq!(tw_buf.lines(), expected);
+}

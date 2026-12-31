@@ -61,6 +61,19 @@ pub enum OpCode {
     StoreExisting {
         name_idx: usize,
     },
+    LoadLocal {
+        slot: usize,
+        name_idx: usize,
+    },
+    DeclareLocal {
+        slot: usize,
+        name_idx: usize,
+        type_idx: usize,
+    },
+    StoreLocal {
+        slot: usize,
+        name_idx: usize,
+    },
     PopScope,
 
     BuildList(usize),
@@ -93,10 +106,19 @@ pub enum OpCode {
         var_idx: usize,
         argc: usize,
     },
+    InitRangeLocal {
+        slot: usize,
+        var_idx: usize,
+        argc: usize,
+    },
     NextRange {
         exit_ip: usize,
     },
     InitIter {
+        var_idx: usize,
+    },
+    InitIterLocal {
+        slot: usize,
         var_idx: usize,
     },
     NextIter {
@@ -153,6 +175,7 @@ pub enum OpCode {
     MatchArm {
         pattern_idx: usize,
         next_arm_ip: usize,
+        binding_slots: Option<Vec<Option<usize>>>,
     },
     RaiseMatchFailure,
 }
@@ -165,6 +188,8 @@ pub struct BytecodeFunction {
     pub return_type: Option<String>,
     pub entry_ip: usize,
     pub ensures_ip: usize,
+    pub local_count: usize,
+    pub result_slot: Option<usize>,
 }
 
 /// Compiled metadata for a `struct` definition and its methods/invariants.
@@ -251,6 +276,20 @@ impl BytecodeProgram {
             OpCode::StoreExisting { name_idx } => {
                 format!("STORE_VAR {} ({})", name_idx, self.names[*name_idx])
             }
+            OpCode::LoadLocal { slot, name_idx } => {
+                format!("LOAD_LOCAL #{} ({})", slot, self.names[*name_idx])
+            }
+            OpCode::DeclareLocal {
+                slot,
+                name_idx,
+                type_idx,
+            } => format!(
+                "DECLARE_LOCAL #{} ({}: {})",
+                slot, self.names[*name_idx], self.names[*type_idx]
+            ),
+            OpCode::StoreLocal { slot, name_idx } => {
+                format!("STORE_LOCAL #{} ({})", slot, self.names[*name_idx])
+            }
             OpCode::PopScope => "POP_SCOPE".to_string(),
             OpCode::BuildList(n) => format!("BUILD_LIST {}", n),
             OpCode::BuildDict(n) => format!("BUILD_DICT {}", n),
@@ -278,9 +317,20 @@ impl BytecodeProgram {
             OpCode::InitRange { var_idx, argc } => {
                 format!("INIT_RANGE {} ({}) argc={}", var_idx, self.names[*var_idx], argc)
             }
+            OpCode::InitRangeLocal {
+                slot,
+                var_idx,
+                argc,
+            } => format!(
+                "INIT_RANGE_LOCAL #{} ({}) argc={}",
+                slot, self.names[*var_idx], argc
+            ),
             OpCode::NextRange { exit_ip } => format!("NEXT_RANGE -> {}", exit_ip),
             OpCode::InitIter { var_idx } => {
                 format!("INIT_ITER {} ({})", var_idx, self.names[*var_idx])
+            }
+            OpCode::InitIterLocal { slot, var_idx } => {
+                format!("INIT_ITER_LOCAL #{} ({})", slot, self.names[*var_idx])
             }
             OpCode::NextIter { exit_ip } => format!("NEXT_ITER -> {}", exit_ip),
             OpCode::PopIter => "POP_ITER".to_string(),
@@ -344,6 +394,7 @@ impl BytecodeProgram {
             OpCode::MatchArm {
                 pattern_idx,
                 next_arm_ip,
+                ..
             } => format!("MATCH_ARM pat={} -> {}", pattern_idx, next_arm_ip),
             OpCode::RaiseMatchFailure => "RAISE_MATCH_FAILURE".to_string(),
         }

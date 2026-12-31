@@ -888,7 +888,7 @@ impl ExecutionService {
                 if bindings.is_empty() {
                     return self.execute_block(&arm.body, in_loop);
                 }
-                self.symbols.push_scope();
+                self.symbols.push_block_scope();
                 for (name, val) in bindings {
                     self.symbols.save(VariableRecord {
                         name,
@@ -897,7 +897,7 @@ impl ExecutionService {
                     });
                 }
                 let res = self.execute_block(&arm.body, in_loop);
-                self.symbols.pop_scope();
+                self.symbols.pop_block_scope();
                 return res;
             }
         }

@@ -1,10 +1,11 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use crate::runtime::domain::entities::bytecode::{
     BytecodeEnum, BytecodeFunction, BytecodeProgram, BytecodeStruct, CallMode, Constant, OpCode,
 };
 use crate::runtime::domain::entities::instruction::{
     EvalExpr, Instruction, RuntimeBinaryOp, RuntimeBuiltin, RuntimeContracts, RuntimeMatchPattern,
+    RuntimeParam,
 };
 use crate::runtime::domain::exceptions::runtime_error::RuntimeError;
 use crate::shared::errors::SourceSpan;
@@ -20,6 +21,60 @@ struct LoopContext {
 struct FnContext {
     has_return_type: bool,
     ensures_jumps: Vec<usize>,
+    local_scopes: Vec<HashMap<String, usize>>,
+    local_count: usize,
+}
+
+impl FnContext {
+    fn new(has_return_type: bool, params: &[RuntimeParam], is_method: bool) -> Self {
+        let mut root = HashMap::new();
+        let mut next_slot = 0usize;
+        if is_method {
+            root.insert("self".to_string(), next_slot);
+            next_slot += 1;
+        }
+        for p in params {
+            root.insert(p.name.clone(), next_slot);
+            next_slot += 1;
+        }
+        Self {
+            has_return_type,
+            ensures_jumps: Vec::new(),
+            local_scopes: vec![root],
+            local_count: next_slot,
+        }
+    }
+
+    fn alloc_local(&mut self) -> usize {
+        let slot = self.local_count;
+        self.local_count += 1;
+        slot
+    }
+
+    fn lookup_local(&self, name: &str) -> Option<usize> {
+        for scope in self.local_scopes.iter().rev() {
+            if let Some(&slot) = scope.get(name) {
+                return Some(slot);
+            }
+        }
+        None
+    }
+
+    fn bind_local(&mut self, name: &str, slot: usize) {
+        if let Some(scope) = self.local_scopes.last_mut() {
+            scope.insert(name.to_string(), slot);
+        }
+    }
+
+    fn push_scope(&mut self) {
+        self.local_scopes.push(HashMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        if self.local_scopes.len() > 1 {
+            self.local_scopes.pop();
+        }
+    }
 }
 
 enum FunctionSlot {
@@ -31,6 +86,8 @@ enum DeferredBody {
     Function {
         slot: FunctionSlot,
         label: String,
+        params: Vec<RuntimeParam>,
+        is_method: bool,
         contracts: RuntimeContracts,
         body: Vec<Instruction>,
         has_return_type: bool,
@@ -115,12 +172,16 @@ impl BytecodeCompiler<'_> {
                 DeferredBody::Function {
                     slot,
                     label,
+                    params,
+                    is_method,
                     contracts,
                     body,
                     has_return_type,
                 } => compiler.compile_deferred_function(
                     slot,
                     label,
+                    params,
+                    is_method,
                     contracts,
                     body,
                     has_return_type,
@@ -206,21 +267,40 @@ impl<'a> BytecodeCompiler<'a> {
                 self.compile_expr(value)?;
                 let name_idx = self.program.intern_name(name);
                 let type_idx = self.program.intern_name(var_type);
-                self.emit(OpCode::DeclareVar { name_idx, type_idx });
+                if let Some(fn_ctx) = self.current_fn.as_mut() {
+                    let slot = fn_ctx.alloc_local();
+                    fn_ctx.bind_local(name, slot);
+                    self.emit(OpCode::DeclareLocal {
+                        slot,
+                        name_idx,
+                        type_idx,
+                    });
+                } else {
+                    self.emit(OpCode::DeclareVar { name_idx, type_idx });
+                }
             }
             Instruction::Reassign { name, op, value } => {
                 let name_idx = self.program.intern_name(name);
+                let local_slot = self.current_fn.as_ref().and_then(|ctx| ctx.lookup_local(name));
                 match op {
                     None => {
                         self.compile_expr(value)?;
                     }
                     Some(bin_op) => {
-                        self.emit(OpCode::LoadVar(name_idx));
+                        if let Some(slot) = local_slot {
+                            self.emit(OpCode::LoadLocal { slot, name_idx });
+                        } else {
+                            self.emit(OpCode::LoadVar(name_idx));
+                        }
                         self.compile_expr(value)?;
                         self.emit(OpCode::Binary(*bin_op));
                     }
                 }
-                self.emit(OpCode::StoreExisting { name_idx });
+                if let Some(slot) = local_slot {
+                    self.emit(OpCode::StoreLocal { slot, name_idx });
+                } else {
+                    self.emit(OpCode::StoreExisting { name_idx });
+                }
             }
             Instruction::IndexReassign {
                 target,
@@ -260,6 +340,8 @@ impl<'a> BytecodeCompiler<'a> {
                         return_type: m.return_type.clone(),
                         entry_ip: 0,
                         ensures_ip: 0,
+                        local_count: 0,
+                        result_slot: None,
                     });
                     self.deferred.push_back(DeferredBody::Function {
                         slot: FunctionSlot::StructMethod {
@@ -267,6 +349,8 @@ impl<'a> BytecodeCompiler<'a> {
                             method_idx,
                         },
                         label: format!("method {}.{}", name, m.name),
+                        params: m.params.clone(),
+                        is_method: true,
                         contracts: m.contracts.clone(),
                         body: m.body.clone(),
                         has_return_type: m.return_type.is_some(),
@@ -314,10 +398,14 @@ impl<'a> BytecodeCompiler<'a> {
                     return_type: return_type.clone(),
                     entry_ip: 0,
                     ensures_ip: 0,
+                    local_count: 0,
+                    result_slot: None,
                 });
                 self.deferred.push_back(DeferredBody::Function {
                     slot: FunctionSlot::TopLevel(fn_idx),
                     label: format!("fn {}", name),
+                    params: params.clone(),
+                    is_method: false,
                     contracts: contracts.clone(),
                     body: body.clone(),
                     has_return_type: return_type.is_some(),
@@ -333,15 +421,26 @@ impl<'a> BytecodeCompiler<'a> {
                         self.current_span = Some(s);
                     }
                     let pat_idx = self.program.add_pattern(arm.pattern.clone());
+                    let binding_slots = if let Some(fn_ctx) = self.current_fn.as_mut() {
+                        fn_ctx.push_scope();
+                        let slots = allocate_pattern_slots(&arm.pattern, fn_ctx);
+                        Some(slots)
+                    } else {
+                        None
+                    };
                     let arm_jump = self.emit(OpCode::MatchArm {
                         pattern_idx: pat_idx,
                         next_arm_ip: 0,
+                        binding_slots: binding_slots.clone(),
                     });
-                    let pushes_scope = pattern_has_bindings(&arm.pattern);
+                    let pushes_scope = binding_slots.is_none() && pattern_has_bindings(&arm.pattern);
                     if pushes_scope {
                         self.scope_depth += 1;
                     }
                     self.compile_block(&arm.body)?;
+                    if self.current_fn.is_some() {
+                        self.current_fn.as_mut().expect("fn ctx").pop_scope();
+                    }
                     if pushes_scope {
                         self.scope_depth -= 1;
                         self.emit(OpCode::PopScope);
@@ -366,14 +465,26 @@ impl<'a> BytecodeCompiler<'a> {
                 for (cond, body) in branches {
                     self.compile_expr(cond)?;
                     let false_jmp = self.emit(OpCode::JumpIfFalse(0));
+                    if let Some(fn_ctx) = self.current_fn.as_mut() {
+                        fn_ctx.push_scope();
+                    }
                     self.compile_block(body)?;
+                    if let Some(fn_ctx) = self.current_fn.as_mut() {
+                        fn_ctx.pop_scope();
+                    }
                     let end_jmp = self.emit(OpCode::Jump(0));
                     end_jumps.push(end_jmp);
                     let next_ip = self.program.code.len();
                     self.patch_jump(false_jmp, next_ip);
                 }
                 if let Some(body) = else_body {
+                    if let Some(fn_ctx) = self.current_fn.as_mut() {
+                        fn_ctx.push_scope();
+                    }
                     self.compile_block(body)?;
+                    if let Some(fn_ctx) = self.current_fn.as_mut() {
+                        fn_ctx.pop_scope();
+                    }
                 }
                 let end_ip = self.program.code.len();
                 for jmp in end_jumps {
@@ -392,7 +503,13 @@ impl<'a> BytecodeCompiler<'a> {
                     iter_depth: self.iter_depth,
                     has_iter: false,
                 });
+                if let Some(fn_ctx) = self.current_fn.as_mut() {
+                    fn_ctx.push_scope();
+                }
                 self.compile_block(body)?;
+                if let Some(fn_ctx) = self.current_fn.as_mut() {
+                    fn_ctx.pop_scope();
+                }
                 self.emit(OpCode::Jump(cond_ip));
 
                 let exit_ip = self.program.code.len();
@@ -411,10 +528,23 @@ impl<'a> BytecodeCompiler<'a> {
                     self.compile_expr(arg)?;
                 }
                 let var_idx = self.program.intern_name(var_name);
-                self.emit(OpCode::InitRange {
-                    var_idx,
-                    argc: args.len(),
-                });
+                if let Some(fn_ctx) = self.current_fn.as_mut() {
+                    let slot = fn_ctx.lookup_local(var_name).unwrap_or_else(|| {
+                        let s = fn_ctx.alloc_local();
+                        fn_ctx.bind_local(var_name, s);
+                        s
+                    });
+                    self.emit(OpCode::InitRangeLocal {
+                        slot,
+                        var_idx,
+                        argc: args.len(),
+                    });
+                } else {
+                    self.emit(OpCode::InitRange {
+                        var_idx,
+                        argc: args.len(),
+                    });
+                }
                 self.iter_depth += 1;
 
                 let head_ip = self.program.code.len();
@@ -426,7 +556,13 @@ impl<'a> BytecodeCompiler<'a> {
                     iter_depth: self.iter_depth,
                     has_iter: true,
                 });
+                if let Some(fn_ctx) = self.current_fn.as_mut() {
+                    fn_ctx.push_scope();
+                }
                 self.compile_block(body)?;
+                if let Some(fn_ctx) = self.current_fn.as_mut() {
+                    fn_ctx.pop_scope();
+                }
                 self.emit(OpCode::Jump(head_ip));
 
                 let exit_ip = self.program.code.len();
@@ -444,7 +580,16 @@ impl<'a> BytecodeCompiler<'a> {
             } => {
                 self.compile_expr(iterable)?;
                 let var_idx = self.program.intern_name(var_name);
-                self.emit(OpCode::InitIter { var_idx });
+                if let Some(fn_ctx) = self.current_fn.as_mut() {
+                    let slot = fn_ctx.lookup_local(var_name).unwrap_or_else(|| {
+                        let s = fn_ctx.alloc_local();
+                        fn_ctx.bind_local(var_name, s);
+                        s
+                    });
+                    self.emit(OpCode::InitIterLocal { slot, var_idx });
+                } else {
+                    self.emit(OpCode::InitIter { var_idx });
+                }
                 self.iter_depth += 1;
 
                 let head_ip = self.program.code.len();
@@ -456,7 +601,13 @@ impl<'a> BytecodeCompiler<'a> {
                     iter_depth: self.iter_depth,
                     has_iter: true,
                 });
+                if let Some(fn_ctx) = self.current_fn.as_mut() {
+                    fn_ctx.push_scope();
+                }
                 self.compile_block(body)?;
+                if let Some(fn_ctx) = self.current_fn.as_mut() {
+                    fn_ctx.pop_scope();
+                }
                 self.emit(OpCode::Jump(head_ip));
 
                 let exit_ip = self.program.code.len();
@@ -608,19 +759,39 @@ impl<'a> BytecodeCompiler<'a> {
         let method_idx = self.program.intern_name(method);
         if let EvalExpr::Variable(base_name) = object {
             let base_var_idx = self.program.intern_name(base_name);
-            self.emit(OpCode::PushReceiverOrEnum {
-                base_var_idx,
-                method_idx,
-            });
-            for arg in args {
-                self.compile_expr(arg)?;
+            if let Some(slot) = self
+                .current_fn
+                .as_ref()
+                .and_then(|ctx| ctx.lookup_local(base_name))
+            {
+                self.emit(OpCode::LoadLocal {
+                    slot,
+                    name_idx: base_var_idx,
+                });
+                for arg in args {
+                    self.compile_expr(arg)?;
+                }
+                self.emit(OpCode::CallMethodOrEnum {
+                    method_idx,
+                    argc: args.len(),
+                    mode,
+                    from_receiver_stack: false,
+                });
+            } else {
+                self.emit(OpCode::PushReceiverOrEnum {
+                    base_var_idx,
+                    method_idx,
+                });
+                for arg in args {
+                    self.compile_expr(arg)?;
+                }
+                self.emit(OpCode::CallMethodOrEnum {
+                    method_idx,
+                    argc: args.len(),
+                    mode,
+                    from_receiver_stack: true,
+                });
             }
-            self.emit(OpCode::CallMethodOrEnum {
-                method_idx,
-                argc: args.len(),
-                mode,
-                from_receiver_stack: true,
-            });
         } else {
             self.compile_expr(object)?;
             for arg in args {
@@ -640,7 +811,15 @@ impl<'a> BytecodeCompiler<'a> {
         match expr {
             EvalExpr::Variable(name) => {
                 let idx = self.program.intern_name(name);
-                self.emit(OpCode::LoadVar(idx));
+                if let Some(slot) = self.current_fn.as_ref().and_then(|ctx| ctx.lookup_local(name))
+                {
+                    self.emit(OpCode::LoadLocal {
+                        slot,
+                        name_idx: idx,
+                    });
+                } else {
+                    self.emit(OpCode::LoadVar(idx));
+                }
             }
             EvalExpr::StringLiteral(s) => {
                 let idx = self.program.add_constant(Constant::Str(s.clone()));
@@ -789,10 +968,25 @@ impl<'a> BytecodeCompiler<'a> {
                 let member_idx = self.program.intern_name(member);
                 if let EvalExpr::Variable(base_name) = object.as_ref() {
                     let base_var_idx = self.program.intern_name(base_name);
-                    self.emit(OpCode::LoadMemberOrUnitEnum {
-                        base_var_idx: Some(base_var_idx),
-                        member_idx,
-                    });
+                    if let Some(slot) = self
+                        .current_fn
+                        .as_ref()
+                        .and_then(|ctx| ctx.lookup_local(base_name))
+                    {
+                        self.emit(OpCode::LoadLocal {
+                            slot,
+                            name_idx: base_var_idx,
+                        });
+                        self.emit(OpCode::LoadMemberOrUnitEnum {
+                            base_var_idx: None,
+                            member_idx,
+                        });
+                    } else {
+                        self.emit(OpCode::LoadMemberOrUnitEnum {
+                            base_var_idx: Some(base_var_idx),
+                            member_idx,
+                        });
+                    }
                 } else {
                     self.compile_expr(object)?;
                     self.emit(OpCode::LoadMemberOrUnitEnum {
@@ -816,6 +1010,8 @@ impl<'a> BytecodeCompiler<'a> {
         &mut self,
         slot: FunctionSlot,
         label: String,
+        params: Vec<RuntimeParam>,
+        is_method: bool,
         contracts: RuntimeContracts,
         body: Vec<Instruction>,
         has_return_type: bool,
@@ -824,21 +1020,20 @@ impl<'a> BytecodeCompiler<'a> {
         self.program.add_label(entry_ip, label);
 
         let prev_span = self.current_span;
-        for (idx, req) in contracts.requires.iter().enumerate() {
-            self.current_span = contracts.requires_spans.get(idx).copied().flatten();
-            self.compile_expr(req)?;
-            self.emit(OpCode::CheckRequires(idx));
-        }
-
-        let prev_fn = self.current_fn.replace(FnContext {
-            has_return_type,
-            ensures_jumps: Vec::new(),
-        });
+        let prev_fn = self
+            .current_fn
+            .replace(FnContext::new(has_return_type, &params, is_method));
         let prev_loops = std::mem::take(&mut self.loops);
         let prev_scope = self.scope_depth;
         let prev_iter = self.iter_depth;
         self.scope_depth = 0;
         self.iter_depth = 0;
+
+        for (idx, req) in contracts.requires.iter().enumerate() {
+            self.current_span = contracts.requires_spans.get(idx).copied().flatten();
+            self.compile_expr(req)?;
+            self.emit(OpCode::CheckRequires(idx));
+        }
 
         self.compile_block(&body)?;
         if has_return_type {
@@ -846,8 +1041,22 @@ impl<'a> BytecodeCompiler<'a> {
         }
 
         let ensures_ip = self.program.code.len();
-        let fn_ctx = self.current_fn.take().expect("fn context set");
-        for jmp in fn_ctx.ensures_jumps {
+        let result_slot = if has_return_type {
+            let fn_ctx = self.current_fn.as_mut().expect("fn context set");
+            let r_slot = fn_ctx.alloc_local();
+            fn_ctx.bind_local("result", r_slot);
+            Some(r_slot)
+        } else {
+            None
+        };
+        let ensures_jumps = std::mem::take(
+            &mut self
+                .current_fn
+                .as_mut()
+                .expect("fn context set")
+                .ensures_jumps,
+        );
+        for jmp in ensures_jumps {
             self.patch_jump(jmp, ensures_ip);
         }
 
@@ -859,6 +1068,8 @@ impl<'a> BytecodeCompiler<'a> {
         self.emit(OpCode::Return);
         self.current_span = prev_span;
 
+        let finished_ctx = self.current_fn.take().expect("fn context set");
+        let local_count = finished_ctx.local_count;
         self.current_fn = prev_fn;
         self.loops = prev_loops;
         self.scope_depth = prev_scope;
@@ -868,6 +1079,8 @@ impl<'a> BytecodeCompiler<'a> {
             FunctionSlot::TopLevel(fn_idx) => {
                 self.program.functions[fn_idx].entry_ip = entry_ip;
                 self.program.functions[fn_idx].ensures_ip = ensures_ip;
+                self.program.functions[fn_idx].local_count = local_count;
+                self.program.functions[fn_idx].result_slot = result_slot;
             }
             FunctionSlot::StructMethod {
                 struct_idx,
@@ -875,6 +1088,8 @@ impl<'a> BytecodeCompiler<'a> {
             } => {
                 self.program.structs[struct_idx].methods[method_idx].entry_ip = entry_ip;
                 self.program.structs[struct_idx].methods[method_idx].ensures_ip = ensures_ip;
+                self.program.structs[struct_idx].methods[method_idx].local_count = local_count;
+                self.program.structs[struct_idx].methods[method_idx].result_slot = result_slot;
             }
         }
         Ok(())
@@ -900,6 +1115,42 @@ impl<'a> BytecodeCompiler<'a> {
         self.emit(OpCode::InvariantDone);
         self.current_span = prev_span;
         Ok(())
+    }
+}
+
+fn allocate_pattern_slots(
+    pattern: &RuntimeMatchPattern,
+    fn_ctx: &mut FnContext,
+) -> Vec<Option<usize>> {
+    match pattern {
+        RuntimeMatchPattern::EnumVariant { bindings, .. } => bindings
+            .iter()
+            .map(|b| {
+                if b == "_" {
+                    None
+                } else {
+                    let s = fn_ctx.alloc_local();
+                    fn_ctx.bind_local(b, s);
+                    Some(s)
+                }
+            })
+            .collect(),
+        RuntimeMatchPattern::Some { binding }
+        | RuntimeMatchPattern::Ok { binding }
+        | RuntimeMatchPattern::Err { binding } => {
+            if binding == "_" {
+                vec![None]
+            } else {
+                let s = fn_ctx.alloc_local();
+                fn_ctx.bind_local(binding, s);
+                vec![Some(s)]
+            }
+        }
+        RuntimeMatchPattern::None
+        | RuntimeMatchPattern::BoolLiteral(_)
+        | RuntimeMatchPattern::IntLiteral(_)
+        | RuntimeMatchPattern::StrLiteral(_)
+        | RuntimeMatchPattern::Wildcard => Vec::new(),
     }
 }
 
