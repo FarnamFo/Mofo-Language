@@ -3297,3 +3297,181 @@ fn test_cli_disasm_human_and_json() {
     let bad_stdout = String::from_utf8_lossy(&bad_ext.stdout);
     assert!(bad_stdout.contains("\"ok\":false,\"command\":\"disasm\""), "{}", bad_stdout);
 }
+
+#[test]
+fn test_repl_struct_enum_and_multiline_persistence() {
+    use mofo_language::cli::runner::run_repl_session;
+
+    let script = "\
+struct Point:
+    x: int
+    y: int
+    requires x >= 0
+    def move(self, dx: int) -> int:
+        self.x += dx
+        return self.x
+
+p: Point = Point(1, 2)
+p.move(4)
+p.y
+enum Shape:
+    Dot
+    Circle(float)
+
+def describe(s: Shape) -> str:
+    match s:
+        case Shape.Dot:
+            return \"dot\"
+        case Shape.Circle(r):
+            return formatf(\"circle:{}\", r)
+
+describe(Shape.Dot)
+describe(Shape.Circle(3.0))
+nums: list[int] = [
+    10,
+    20,
+]
+lenf(nums)
+scores: dict[str, int] = {
+    \"a\":
+        1,
+    \"b\": 2,
+}
+scores[\"a\"] + scores[\"b\"]
+msg: str = \"hi \\\"world\\\": \"
+msg + \"ok\"
+struct Point:
+    x: int
+    y: int
+    def sum(self) -> int:
+        return self.x + self.y + 100
+
+q: Point = Point(2, 3)
+q.sum()
+quit
+";
+    let (mut exec_service, buf) = build_buffered_execution_service();
+    let mut out = Vec::new();
+    let mut err_out = Vec::new();
+    run_repl_session(
+        std::io::Cursor::new(script.as_bytes()),
+        &mut out,
+        &mut err_out,
+        &mut exec_service,
+    )
+    .expect("REPL session should succeed");
+
+    let errs = String::from_utf8_lossy(&err_out);
+    assert!(errs.is_empty(), "unexpected REPL errors: {}", errs);
+    assert_eq!(
+        buf.lines(),
+        vec!["5", "2", "dot", "circle:3.0", "2", "3", "hi \"world\": ok", "105"]
+    );
+}
+
+#[test]
+fn test_cli_test_filter_human_json_and_errors() {
+    let dir = TempTestDir::new("cli_test_filter");
+    let suite = dir.write(
+        "suite.mofo",
+        "\
+def test_math_add():
+    assertf(1 + 2 == 3)
+
+def test_math_mul():
+    assertf(2 * 3 == 6)
+
+def test_failing_case():
+    assertf(False, \"should be filtered out\")
+",
+    );
+    let suite_str = suite.to_str().expect("utf8 temp path");
+    let bin = env!("CARGO_BIN_EXE_mofo");
+
+    // Human mode with `--filter` after path (failing test filtered out -> exit 0)
+    let human = Command::new(bin)
+        .args(["test", suite_str, "--filter", "math"])
+        .output()
+        .expect("run mofo test --filter");
+    assert!(
+        human.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&human.stdout),
+        String::from_utf8_lossy(&human.stderr)
+    );
+    let human_stdout = String::from_utf8_lossy(&human.stdout);
+    assert!(human_stdout.contains("test_math_add"), "{}", human_stdout);
+    assert!(human_stdout.contains("test_math_mul"), "{}", human_stdout);
+    assert!(!human_stdout.contains("test_failing_case"), "{}", human_stdout);
+    assert!(
+        human_stdout.contains("Test summary: 2 passed, 0 failed, 2 total (1 filtered out)."),
+        "{}",
+        human_stdout
+    );
+
+    // JSON mode with `--filter=<substring>` before path
+    let json = Command::new(bin)
+        .args(["--json", "test", "--filter=add", suite_str])
+        .output()
+        .expect("run mofo --json test --filter=add");
+    assert!(json.status.success());
+    let json_stdout = String::from_utf8_lossy(&json.stdout);
+    assert!(
+        json_stdout.contains("\"summary\":{\"total\":1,\"passed\":1,\"failed\":0}"),
+        "{}",
+        json_stdout
+    );
+    assert!(json_stdout.contains("\"filter\":\"add\""), "{}", json_stdout);
+    assert!(json_stdout.contains("\"filtered_out\":2"), "{}", json_stdout);
+
+    // Filter matching zero tests succeeds with helpful message and metadata
+    let zero_human = Command::new(bin)
+        .args(["test", suite_str, "--filter", "no_such_test"])
+        .output()
+        .expect("run zero-match filter");
+    assert!(zero_human.status.success());
+    let zero_stdout = String::from_utf8_lossy(&zero_human.stdout);
+    assert!(
+        zero_stdout.contains("No tests matched filter 'no_such_test'."),
+        "{}",
+        zero_stdout
+    );
+    assert!(
+        zero_stdout.contains("Test summary: 0 passed, 0 failed, 0 total (3 filtered out)."),
+        "{}",
+        zero_stdout
+    );
+
+    // Unfiltered JSON reports filter: null and filtered_out: 0
+    let unfiltered = Command::new(bin)
+        .args(["--json", "test", suite_str])
+        .output()
+        .expect("run unfiltered json test");
+    assert!(!unfiltered.status.success());
+    let unfiltered_stdout = String::from_utf8_lossy(&unfiltered.stdout);
+    assert!(
+        unfiltered_stdout.contains("\"filter\":null,\"filtered_out\":0"),
+        "{}",
+        unfiltered_stdout
+    );
+
+    // CLI error cases: missing value, empty value, duplicate --filter
+    for bad_args in [
+        vec!["--json", "test", "--filter"],
+        vec!["--json", "test", "--filter="],
+        vec!["--json", "test", "--filter", "a", "--filter", "b"],
+    ] {
+        let out = Command::new(bin)
+            .args(&bad_args)
+            .output()
+            .expect("run invalid filter args");
+        assert!(!out.status.success(), "args={:?}", bad_args);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout.contains("\"ok\":false,\"command\":\"test\""),
+            "args={:?} stdout={}",
+            bad_args,
+            stdout
+        );
+    }
+}

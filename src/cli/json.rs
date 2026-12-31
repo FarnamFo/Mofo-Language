@@ -109,9 +109,11 @@ pub fn format_error(command: &str, file: Option<&str>, meta: &DiagnosticMeta) ->
     )
 }
 
-/// Formats the complete `mofo --json test [path]` report.
+/// Formats the complete `mofo --json test [path] [--filter <substring>]` report.
 pub fn format_test_summary(
     target: &str,
+    filter: Option<&str>,
+    filtered_out: usize,
     total: usize,
     passed: usize,
     failed: usize,
@@ -149,12 +151,14 @@ pub fn format_test_summary(
         .collect();
 
     format!(
-        "{{\"ok\":{},\"command\":\"test\",\"target\":{},\"summary\":{{\"total\":{},\"passed\":{},\"failed\":{}}},\"file_errors\":[{}],\"tests\":[{}]}}",
+        "{{\"ok\":{},\"command\":\"test\",\"target\":{},\"summary\":{{\"total\":{},\"passed\":{},\"failed\":{}}},\"filter\":{},\"filtered_out\":{},\"file_errors\":[{}],\"tests\":[{}]}}",
         ok,
         json_str(target),
         total,
         passed,
         failed,
+        json_opt_str(filter),
+        filtered_out,
         encoded_file_errors.join(","),
         encoded_tests.join(",")
     )

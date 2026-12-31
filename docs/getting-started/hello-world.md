@@ -59,8 +59,8 @@ Hello, Mofo!
 ```
 
 ### REPL Features
-- **Persistent State:** Declared variables and functions remain live across subsequent prompts.
-- **Bare Expressions:** Entering an expression such as `2 + 3` or `square(6)` evaluates and prints its result directly without requiring `printf(...)`.
-- **Multi-Line Blocks:** Lines ending with `:` or containing unclosed `(` parentheses automatically enter continuation (`... `) mode. Submit an empty line to execute the block.
-- **Error Recovery:** Lex, parse, type, or runtime errors print diagnostics without terminating the REPL session.
+- **Persistent State:** Declared variables, functions, `struct` types (with invariants and methods), and `enum` sum types remain live across subsequent prompts and can be redefined interactively.
+- **Bare Expressions:** Entering an expression such as `2 + 3`, `square(6)`, or `Shape.Circle(2.0)` evaluates and prints its result directly without requiring `printf(...)`.
+- **Multi-Line Blocks & Delimiters:** Lines ending with `:` at top-level delimiter depth (`struct`, `enum`, `def`, `match`, `if`, loops) enter block continuation (`... `) mode until an empty line submits the block. Unclosed `(`, `[`, or `{` delimiters (ignoring strings with escapes and `#` comments) automatically continue until balanced.
+- **Error Recovery:** Lex, parse, type, or runtime errors print diagnostics and unwind cleanly without terminating the REPL session or corrupting earlier definitions.
 - **Exiting:** Enter `exit`, `quit`, `exit()`, `quit()`, or press `Ctrl+D` (`EOF`).

@@ -32,10 +32,10 @@ Runtime failure (`exit 1`):
 {"ok":false,"command":"run","file":"program.mofo","stage":"runtime","error_type":"AssertionError","line":null,"column":null,"message":"AssertionError: boom"}
 ```
 
-## Test Runner (`mofo --json test [path]`)
+## Test Runner (`mofo --json test [path] [--filter <substring>]`)
 
 ```json
-{"ok":true,"command":"test","target":"path","summary":{"total":3,"passed":3,"failed":0},"file_errors":[],"tests":[{"file":"path/suite.mofo","name":"test_addition","passed":true,"error":null}]}
+{"ok":true,"command":"test","target":"path","summary":{"total":1,"passed":1,"failed":0},"filter":"addition","filtered_out":2,"file_errors":[],"tests":[{"file":"path/suite.mofo","name":"test_addition","passed":true,"error":null}]}
 ```
 
-If any test fails or a file fails compilation, `"ok"` is `false`, `"error"` holds `{"stage":...,"error_type":...,"line":...,"column":...,"message":...}`, and the process exits with code `1`.
+When `--filter` is omitted, `"filter"` is `null` and `"filtered_out"` is `0`. If any test fails or a file fails compilation, `"ok"` is `false`, `"error"` holds `{"stage":...,"error_type":...,"line":...,"column":...,"message":...}`, and the process exits with code `1`.

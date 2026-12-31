@@ -3,7 +3,7 @@ use std::io::{self, BufRead, Write};
 
 use crate::cli::json::{format_check_ok, format_disasm_ok, format_error, format_run_ok};
 use crate::cli::mapper::program_to_instructions;
-use crate::cli::test_runner::run_tests;
+use crate::cli::test_runner::run_tests_filtered;
 use crate::compiler::adapters::wiring::build_compile_service::{
     build_compile_service, build_in_memory_compile_service,
 };
@@ -79,8 +79,16 @@ pub fn run_cli(args: &[String]) -> Result<(), MofoError> {
         return match positional.as_slice() {
             ["check", filename] => run_check(filename, json_mode),
             ["disasm", filename] => run_disasm(filename, json_mode),
-            ["test"] => run_test_command(".", json_mode),
-            ["test", target] => run_test_command(target, json_mode),
+            ["test", rest @ ..] => match parse_test_args(rest, program_name) {
+                Ok((target, filter)) => run_test_command(target, filter, json_mode),
+                Err(err) => {
+                    if json_mode {
+                        emit_cli_json_error("test", None, err)
+                    } else {
+                        Err(err)
+                    }
+                }
+            },
             _ => {
                 let err = MofoError::CliUsage(usage_string(program_name));
                 if json_mode {
@@ -123,9 +131,63 @@ pub fn run_cli(args: &[String]) -> Result<(), MofoError> {
 
 fn usage_string(program_name: &str) -> String {
     format!(
-        "Usage: {} [--json] [<filename.mofo> [args...] | check <filename.mofo> | disasm <filename.mofo> | test [path] | --version | --help]",
+        "Usage: {} [--json] [<filename.mofo> [args...] | check <filename.mofo> | disasm <filename.mofo> | test [path] [--filter <substring>] | --version | --help]",
         program_name
     )
+}
+
+fn parse_test_args<'a>(
+    rest: &[&'a str],
+    program_name: &str,
+) -> Result<(&'a str, Option<&'a str>), MofoError> {
+    let mut target: Option<&'a str> = None;
+    let mut filter: Option<&'a str> = None;
+    let mut idx = 0usize;
+
+    while idx < rest.len() {
+        let arg = rest[idx];
+        if arg == "--filter" {
+            if filter.is_some() {
+                return Err(MofoError::CliUsage(
+                    "Duplicate '--filter' option specified.".to_string(),
+                ));
+            }
+            let Some(pattern) = rest.get(idx + 1).copied() else {
+                return Err(MofoError::CliUsage(
+                    "Option '--filter' requires a non-empty substring.".to_string(),
+                ));
+            };
+            if pattern.is_empty() {
+                return Err(MofoError::CliUsage(
+                    "Filter pattern for '--filter' cannot be empty.".to_string(),
+                ));
+            }
+            filter = Some(pattern);
+            idx += 2;
+        } else if let Some(pattern) = arg.strip_prefix("--filter=") {
+            if filter.is_some() {
+                return Err(MofoError::CliUsage(
+                    "Duplicate '--filter' option specified.".to_string(),
+                ));
+            }
+            if pattern.is_empty() {
+                return Err(MofoError::CliUsage(
+                    "Filter pattern for '--filter' cannot be empty.".to_string(),
+                ));
+            }
+            filter = Some(pattern);
+            idx += 1;
+        } else if arg.starts_with('-') {
+            return Err(MofoError::CliUsage(usage_string(program_name)));
+        } else if target.is_none() {
+            target = Some(arg);
+            idx += 1;
+        } else {
+            return Err(MofoError::CliUsage(usage_string(program_name)));
+        }
+    }
+
+    Ok((target.unwrap_or("."), filter))
 }
 
 fn emit_cli_json_error(
@@ -187,8 +249,8 @@ fn run_file(filename: &str, script_args: Vec<String>, json_mode: bool) -> Result
     Ok(())
 }
 
-fn run_test_command(target: &str, json_mode: bool) -> Result<(), MofoError> {
-    match run_tests(target, json_mode) {
+fn run_test_command(target: &str, filter: Option<&str>, json_mode: bool) -> Result<(), MofoError> {
+    match run_tests_filtered(target, filter, json_mode) {
         Ok(true) => Ok(()),
         Ok(false) => Err(MofoError::Reported),
         Err(err) => {
@@ -351,7 +413,7 @@ pub fn run_repl_session<R: BufRead, W: Write, E: Write>(
         buffer.push_str(&line);
 
         if in_block {
-            if trimmed.is_empty() && analyze_repl_buffer(&buffer).0 <= 0 {
+            if trimmed.is_empty() && analyze_repl_buffer(&buffer).bracket_depth <= 0 {
                 in_block = false;
                 eval_repl_chunk(&compile_service, execution_service, &buffer, err_out);
                 buffer.clear();
@@ -359,9 +421,9 @@ pub fn run_repl_session<R: BufRead, W: Write, E: Write>(
             continue;
         }
 
-        let (paren_depth, last_char) = analyze_repl_buffer(&buffer);
-        if paren_depth > 0 || last_char == Some(':') {
-            in_block = last_char == Some(':');
+        let state = analyze_repl_buffer(&buffer);
+        if state.bracket_depth > 0 || state.starts_block {
+            in_block = state.starts_block;
             continue;
         }
 
@@ -433,22 +495,34 @@ fn print_help(program_name: &str) {
         program_name
     );
     println!(
-        "  {} [--json] test [path]         Run all `def test_*():` functions",
+        "  {} [--json] test [path] [--filter <substring>]",
         program_name
     );
+    println!("                                 Run matching `def test_*():` functions");
     println!("  {} --version, -V           Print version information", program_name);
     println!("  {} --help, -h              Print this help message", program_name);
 }
 
-fn analyze_repl_buffer(buffer: &str) -> (i32, Option<char>) {
-    let mut depth: i32 = 0;
-    let mut in_string = false;
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct ReplBufferState {
+    bracket_depth: i32,
+    starts_block: bool,
+}
+
+fn analyze_repl_buffer(buffer: &str) -> ReplBufferState {
+    let mut bracket_depth: i32 = 0;
     let mut last_char: Option<char> = None;
 
     for line in buffer.lines() {
+        let mut in_string = false;
+        let mut escaped = false;
         for ch in line.chars() {
             if in_string {
-                if ch == '"' {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
                     in_string = false;
                 }
                 continue;
@@ -461,10 +535,10 @@ fn analyze_repl_buffer(buffer: &str) -> (i32, Option<char>) {
                 last_char = Some('"');
                 continue;
             }
-            if ch == '(' {
-                depth += 1;
-            } else if ch == ')' {
-                depth -= 1;
+            match ch {
+                '(' | '[' | '{' => bracket_depth += 1,
+                ')' | ']' | '}' => bracket_depth -= 1,
+                _ => {}
             }
             if !ch.is_whitespace() {
                 last_char = Some(ch);
@@ -472,7 +546,10 @@ fn analyze_repl_buffer(buffer: &str) -> (i32, Option<char>) {
         }
     }
 
-    (depth, last_char)
+    ReplBufferState {
+        bracket_depth,
+        starts_block: bracket_depth <= 0 && last_char == Some(':'),
+    }
 }
 
 pub(crate) fn compile_error_to_mofo(err: CompileError) -> MofoError {

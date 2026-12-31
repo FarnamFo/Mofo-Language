@@ -20,13 +20,24 @@ struct DiscoveredTest {
 }
 
 /// Discovers `.mofo` files under `target`, runs every top-level `def test_*():` function
-/// in an isolated runtime sandbox, prints human or JSON results, and returns `true` iff all pass.
+/// in isolated runtime sandboxes, prints human or JSON results, and returns `true` iff all pass.
 pub fn run_tests(target: &str, json_mode: bool) -> Result<bool, MofoError> {
+    run_tests_filtered(target, None, json_mode)
+}
+
+/// Discovers `.mofo` files under `target`, runs matching top-level `def test_*():` functions
+/// in isolated runtime sandboxes, prints human or JSON results, and returns `true` iff all pass.
+pub fn run_tests_filtered(
+    target: &str,
+    filter: Option<&str>,
+    json_mode: bool,
+) -> Result<bool, MofoError> {
     let files = discover_mofo_files(Path::new(target))?;
     let compile_service = build_compile_service();
 
     let mut test_reports: Vec<TestCaseReport> = Vec::new();
     let mut file_errors: Vec<TestFileErrorReport> = Vec::new();
+    let mut filtered_out = 0usize;
 
     for file_path in files {
         let file_label = file_path.to_string_lossy().into_owned();
@@ -48,8 +59,26 @@ pub fn run_tests(target: &str, json_mode: bool) -> Result<bool, MofoError> {
             continue;
         }
 
+        let selected: Vec<DiscoveredTest> = match filter {
+            Some(pattern) => {
+                let mut kept = Vec::new();
+                for test_fn in discovered {
+                    if test_fn.name.contains(pattern) {
+                        kept.push(test_fn);
+                    } else {
+                        filtered_out += 1;
+                    }
+                }
+                kept
+            }
+            None => discovered,
+        };
+        if selected.is_empty() {
+            continue;
+        }
+
         let instructions = program_to_instructions(compiled.program);
-        for test_fn in discovered {
+        for test_fn in selected {
             let report = execute_single_test(&file_label, &test_fn, &instructions);
             test_reports.push(report);
         }
@@ -63,10 +92,19 @@ pub fn run_tests(target: &str, json_mode: bool) -> Result<bool, MofoError> {
     if json_mode {
         println!(
             "{}",
-            format_test_summary(target, total, passed, failed, &test_reports, &file_errors)
+            format_test_summary(
+                target,
+                filter,
+                filtered_out,
+                total,
+                passed,
+                failed,
+                &test_reports,
+                &file_errors,
+            )
         );
     } else {
-        print_human_summary(&test_reports, &file_errors, total, passed, failed);
+        print_human_summary(&test_reports, &file_errors, total, passed, failed, filter, filtered_out);
     }
 
     Ok(all_ok)
@@ -208,6 +246,8 @@ fn print_human_summary(
     total: usize,
     passed: usize,
     failed: usize,
+    filter: Option<&str>,
+    filtered_out: usize,
 ) {
     for err in file_errors {
         println!(
@@ -229,18 +269,31 @@ fn print_human_summary(
         }
     }
 
-    if file_errors.is_empty() {
+    if total == 0 && file_errors.is_empty() {
+        if let Some(pattern) = filter {
+            println!("No tests matched filter '{}'.", pattern);
+        }
+    }
+
+    let mut extras = Vec::new();
+    if filtered_out > 0 {
+        extras.push(format!("{} filtered out", filtered_out));
+    }
+    if !file_errors.is_empty() {
+        extras.push(format!("{} file error(s)", file_errors.len()));
+    }
+    if extras.is_empty() {
         println!(
             "Test summary: {} passed, {} failed, {} total.",
             passed, failed, total
         );
     } else {
         println!(
-            "Test summary: {} passed, {} failed, {} total ({} file error(s)).",
+            "Test summary: {} passed, {} failed, {} total ({}).",
             passed,
             failed,
             total,
-            file_errors.len()
+            extras.join(", ")
         );
     }
 }
