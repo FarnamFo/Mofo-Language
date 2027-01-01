@@ -9,6 +9,7 @@ use crate::compiler::adapters::wiring::build_compile_service::{
 };
 use crate::compiler::domain::exceptions::compile_error::CompileError;
 use crate::compiler::helpers::dtos::{CompileFileRequest, CompileSourceRequest};
+use crate::compiler::services::type_checker_service::ReplTypeEnv;
 use crate::runtime::adapters::memory::output_writer::OutputBuffer;
 use crate::runtime::adapters::wiring::build_execution_service::{
     build_buffered_cli_execution_service, build_buffered_execution_service_with_input,
@@ -374,6 +375,7 @@ pub fn run_repl_session<R: BufRead, W: Write, E: Write>(
     execution_service: &mut ExecutionService,
 ) -> Result<(), MofoError> {
     let compile_service = build_in_memory_compile_service(HashMap::new());
+    let mut repl_type_env = ReplTypeEnv::new();
 
     writeln!(out, "{} (REPL)", VERSION).map_err(|e| MofoError::Io(e.to_string()))?;
     writeln!(out, "Type 'exit' or 'quit' (or press Ctrl+D) to exit.")
@@ -394,7 +396,13 @@ pub fn run_repl_session<R: BufRead, W: Write, E: Write>(
 
         if bytes == 0 {
             if !buffer.trim().is_empty() {
-                eval_repl_chunk(&compile_service, execution_service, &buffer, err_out);
+                eval_repl_chunk(
+                    &compile_service,
+                    execution_service,
+                    &mut repl_type_env,
+                    &buffer,
+                    err_out,
+                );
             }
             writeln!(out).map_err(|e| MofoError::Io(e.to_string()))?;
             break;
@@ -415,7 +423,13 @@ pub fn run_repl_session<R: BufRead, W: Write, E: Write>(
         if in_block {
             if trimmed.is_empty() && analyze_repl_buffer(&buffer).bracket_depth <= 0 {
                 in_block = false;
-                eval_repl_chunk(&compile_service, execution_service, &buffer, err_out);
+                eval_repl_chunk(
+                    &compile_service,
+                    execution_service,
+                    &mut repl_type_env,
+                    &buffer,
+                    err_out,
+                );
                 buffer.clear();
             }
             continue;
@@ -427,7 +441,13 @@ pub fn run_repl_session<R: BufRead, W: Write, E: Write>(
             continue;
         }
 
-        eval_repl_chunk(&compile_service, execution_service, &buffer, err_out);
+        eval_repl_chunk(
+            &compile_service,
+            execution_service,
+            &mut repl_type_env,
+            &buffer,
+            err_out,
+        );
         buffer.clear();
     }
 
@@ -461,18 +481,24 @@ pub fn run_source_with_input(source: &str, inputs: Vec<String>) -> Result<Output
 fn eval_repl_chunk<E: Write>(
     compile_service: &crate::compiler::services::compile_service::CompileService,
     execution_service: &mut ExecutionService,
+    repl_type_env: &mut ReplTypeEnv,
     source: &str,
     err_out: &mut E,
 ) {
-    match compile_service.compile_repl_source(CompileSourceRequest {
-        source: source.to_string(),
-    }) {
-        Ok(compiled) => {
+    match compile_service.compile_repl_source_checked(
+        CompileSourceRequest {
+            source: source.to_string(),
+        },
+        repl_type_env,
+    ) {
+        Ok((compiled, next_type_env)) => {
             let instructions = program_to_instructions(compiled.program);
             if let Err(err) = execution_service.execute_program_repl(ExecuteProgramRequest {
                 instructions,
             }) {
                 let _ = writeln!(err_out, "{}", runtime_error_to_mofo(err).format_human());
+            } else {
+                *repl_type_env = next_type_env;
             }
         }
         Err(err) => {

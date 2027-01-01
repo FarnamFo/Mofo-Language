@@ -4,7 +4,7 @@ use crate::compiler::ports::source_reader::SourceReader;
 use crate::compiler::services::lexer_service::LexerService;
 use crate::compiler::services::module_linker::ModuleLinker;
 use crate::compiler::services::parser_service::ParserService;
-use crate::compiler::services::type_checker_service::TypeCheckerService;
+use crate::compiler::services::type_checker_service::{ReplTypeEnv, TypeCheckerService};
 
 /// Application service orchestrating source loading, lexing, parsing, module linking, and type checking.
 pub struct CompileService {
@@ -59,5 +59,18 @@ impl CompileService {
         let tokens = self.lexer.tokenize_spanned(&request.source)?;
         let program = self.parser.parse_repl_spanned(&tokens)?;
         Ok(CompileResult { program })
+    }
+
+    /// Compiles and statically type-checks a REPL chunk against a persistent `ReplTypeEnv`.
+    /// Returns the updated environment snapshot so callers commit it only after successful execution.
+    pub fn compile_repl_source_checked(
+        &self,
+        request: CompileSourceRequest,
+        env: &ReplTypeEnv,
+    ) -> Result<(CompileResult, ReplTypeEnv), CompileError> {
+        let tokens = self.lexer.tokenize_spanned(&request.source)?;
+        let program = self.parser.parse_repl_spanned(&tokens)?;
+        let next_env = env.check_chunk(&program)?;
+        Ok((CompileResult { program }, next_env))
     }
 }

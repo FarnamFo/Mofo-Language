@@ -79,6 +79,39 @@ struct EnumSig {
     variants: HashMap<String, Vec<DataType>>,
 }
 
+/// Persistent type-checking environment for interactive REPL sessions.
+#[derive(Debug, Clone)]
+pub struct ReplTypeEnv {
+    env: TypeEnv,
+}
+
+impl Default for ReplTypeEnv {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ReplTypeEnv {
+    pub fn new() -> Self {
+        Self {
+            env: TypeEnv::new(),
+        }
+    }
+
+    /// Type-checks a REPL chunk against an isolated snapshot of the current environment.
+    ///
+    /// Allows redefining `struct`, `enum`, and `def` across separate REPL chunks while still
+    /// rejecting duplicate type definitions within the same chunk. Returns the updated
+    /// environment only when type checking succeeds so callers can commit atomically after execution.
+    pub fn check_chunk(&self, program: &Program) -> Result<Self, CompileError> {
+        let mut candidate = self.env.clone();
+        candidate.result_states.clear();
+        candidate.register_top_level_decls(program, true)?;
+        candidate.check_block(&program.statements)?;
+        Ok(Self { env: candidate })
+    }
+}
+
 /// Static semantic & type checker running on the parsed AST before execution.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TypeCheckerService;
@@ -91,66 +124,12 @@ impl TypeCheckerService {
     /// Validates all variable types, operators, function calls, and return paths.
     pub fn check_program(&self, program: &Program) -> Result<(), CompileError> {
         let mut checker = TypeEnv::new();
-
-        for stmt in &program.statements {
-            match &stmt.node {
-                ASTNode::StructDef { name, .. } => {
-                    if checker.enum_names.contains(name) || !checker.struct_names.insert(name.clone()) {
-                        return Err(CompileError::type_error(
-                            format!("Duplicate type definition '{}'.", name),
-                            stmt.span,
-                        ));
-                    }
-                }
-                ASTNode::EnumDef { name, .. } => {
-                    if checker.struct_names.contains(name) || !checker.enum_names.insert(name.clone()) {
-                        return Err(CompileError::type_error(
-                            format!("Duplicate type definition '{}'.", name),
-                            stmt.span,
-                        ));
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        for stmt in &program.statements {
-            match &stmt.node {
-                ASTNode::StructDef {
-                    name,
-                    fields,
-                    methods,
-                    ..
-                } => {
-                    let sig = checker.build_struct_signature(name, fields, methods, stmt.span)?;
-                    checker.structs.insert(name.clone(), sig);
-                }
-                ASTNode::EnumDef { name, variants } => {
-                    let sig = checker.build_enum_signature(name, variants, stmt.span)?;
-                    checker.enums.insert(name.clone(), sig);
-                }
-                _ => {}
-            }
-        }
-
-        // Pre-register top-level function signatures so forward/mutual calls typecheck.
-        for stmt in &program.statements {
-            if let ASTNode::FunctionDef {
-                name,
-                params,
-                return_type,
-                ..
-            } = &stmt.node
-            {
-                let sig = checker.build_signature(params, return_type.as_deref(), stmt.span)?;
-                checker.functions.insert(name.clone(), sig);
-            }
-        }
-
+        checker.register_top_level_decls(program, false)?;
         checker.check_block(&program.statements)
     }
 }
 
+#[derive(Debug, Clone)]
 struct TypeEnv {
     globals: HashMap<String, DataType>,
     locals: Option<HashMap<String, DataType>>,
@@ -178,6 +157,96 @@ impl TypeEnv {
             current_fn_name: None,
             current_return_type: None,
         }
+    }
+
+    fn register_top_level_decls(
+        &mut self,
+        program: &Program,
+        allow_redefine: bool,
+    ) -> Result<(), CompileError> {
+        let mut seen_types = HashSet::new();
+        for stmt in &program.statements {
+            match &stmt.node {
+                ASTNode::StructDef { name, .. } => {
+                    if !seen_types.insert(name.clone()) {
+                        return Err(CompileError::type_error(
+                            format!("Duplicate type definition '{}'.", name),
+                            stmt.span,
+                        ));
+                    }
+                    if allow_redefine {
+                        self.enum_names.remove(name);
+                        self.enums.remove(name);
+                        self.structs.remove(name);
+                        self.struct_names.insert(name.clone());
+                    } else if self.enum_names.contains(name)
+                        || !self.struct_names.insert(name.clone())
+                    {
+                        return Err(CompileError::type_error(
+                            format!("Duplicate type definition '{}'.", name),
+                            stmt.span,
+                        ));
+                    }
+                }
+                ASTNode::EnumDef { name, .. } => {
+                    if !seen_types.insert(name.clone()) {
+                        return Err(CompileError::type_error(
+                            format!("Duplicate type definition '{}'.", name),
+                            stmt.span,
+                        ));
+                    }
+                    if allow_redefine {
+                        self.struct_names.remove(name);
+                        self.structs.remove(name);
+                        self.enums.remove(name);
+                        self.enum_names.insert(name.clone());
+                    } else if self.struct_names.contains(name)
+                        || !self.enum_names.insert(name.clone())
+                    {
+                        return Err(CompileError::type_error(
+                            format!("Duplicate type definition '{}'.", name),
+                            stmt.span,
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        for stmt in &program.statements {
+            match &stmt.node {
+                ASTNode::StructDef {
+                    name,
+                    fields,
+                    methods,
+                    ..
+                } => {
+                    let sig = self.build_struct_signature(name, fields, methods, stmt.span)?;
+                    self.structs.insert(name.clone(), sig);
+                }
+                ASTNode::EnumDef { name, variants } => {
+                    let sig = self.build_enum_signature(name, variants, stmt.span)?;
+                    self.enums.insert(name.clone(), sig);
+                }
+                _ => {}
+            }
+        }
+
+        // Pre-register top-level function signatures so forward/mutual calls typecheck.
+        for stmt in &program.statements {
+            if let ASTNode::FunctionDef {
+                name,
+                params,
+                return_type,
+                ..
+            } = &stmt.node
+            {
+                let sig = self.build_signature(params, return_type.as_deref(), stmt.span)?;
+                self.functions.insert(name.clone(), sig);
+            }
+        }
+
+        Ok(())
     }
 
     fn parse_type(&self, raw: &str, span: Option<Span>) -> Result<DataType, CompileError> {

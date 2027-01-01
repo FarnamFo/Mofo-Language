@@ -3734,3 +3734,76 @@ printf(local_shadows_enum())
     assert_eq!(vm_buf.lines(), expected);
     assert_eq!(tw_buf.lines(), expected);
 }
+
+#[test]
+fn test_repl_persistent_static_type_checking_and_atomic_rollback() {
+    let script = "\
+x: int = 10
+x = \"oops\"
+x
+opt: Option[int] = 4
+opt + 1
+if opt != None:
+    printf(opt + 1)
+
+enum Light:
+    Red
+    Green
+
+l: Light = Light.Red
+match l:
+    case Light.Red:
+        printf(\"stop\")
+
+bad: int = 10 // 0
+bad
+enum Dup:
+    A
+enum Dup:
+    B
+
+def f(n: int) -> int:
+    return n + 1
+
+def f(s: str) -> str:
+    return s + \"!\"
+
+f(\"ok\")
+quit
+";
+    let (mut exec_service, buf) = build_buffered_execution_service();
+    let mut out = Vec::new();
+    let mut err_out = Vec::new();
+    run_repl_session(
+        std::io::Cursor::new(script.as_bytes()),
+        &mut out,
+        &mut err_out,
+        &mut exec_service,
+    )
+    .expect("REPL session should complete cleanly");
+
+    assert_eq!(buf.lines(), vec!["10", "5", "ok!"]);
+    let errs = String::from_utf8_lossy(&err_out);
+    assert!(
+        errs.contains("Type mismatch for variable 'x': expected 'int', got 'str'."),
+        "errs={}",
+        errs
+    );
+    assert!(errs.contains("Option[int]"), "errs={}", errs);
+    assert!(
+        errs.contains("Non-exhaustive match on enum 'Light': missing variant(s) Green."),
+        "errs={}",
+        errs
+    );
+    assert!(errs.contains("ZeroDivisionError"), "errs={}", errs);
+    assert!(
+        errs.contains("Undefined variable 'bad'."),
+        "errs={}",
+        errs
+    );
+    assert!(
+        errs.contains("Duplicate type definition 'Dup'."),
+        "errs={}",
+        errs
+    );
+}
